@@ -1,0 +1,33 @@
+name: check
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: docker
+    container:
+      image: python:3.14-bookworm
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: checkout
+        run: |
+          git init -q .
+          git -c http.extraHeader="Authorization: token ${{ github.token }}" \
+            fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout -q "$GITHUB_SHA"
+      - name: install uv
+        run: |
+          curl -LsSf https://astral.sh/uv/0.12.5/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: lint
+        run: uvx ruff check --isolated --select E,F,W,I,UP .
+      - name: unit tests
+        run: python -m unittest discover -s tests -v
+      - name: smoke test library-app
+        run: |
+          (cd library-app && PYTHONPATH=.. python create.py && PYTHONPATH=.. python query.py && PYTHONPATH=.. python update.py)
+          rm -rf data
