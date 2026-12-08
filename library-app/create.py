@@ -12,10 +12,10 @@ db.create_table(
         "lent_at": str,
     },
 )
+books = db.table("books")
 with open("books.csv", newline="", encoding="utf-8") as f:
     for row in csv.DictReader(f):
-        db.insert(
-            "books",
+        books.insert(
             title=row["title"],
             author=row["author"],
             year=int(row["year"]),

@@ -5,7 +5,11 @@ from bidbms import BIDBMS
 LOAN_DAYS = 14
 
 db = BIDBMS("../data")
-murakami = db.find_by("books", author="Haruki Murakami")
+murakami = (
+    db.table("books")
+    .where("author", "=", "Haruki Murakami")
+    .all()
+)
 
 for book in murakami:
     if not book["lent_at"]:

@@ -42,7 +42,7 @@ def main() -> None:
         )
 
         t0 = time.perf_counter()
-        inserted = db.insert_many("books", rows)
+        inserted = db.table("books").insert_many(rows)
         load_s = time.perf_counter() - t0
 
         csv_path = Path(tmp) / "books.csv"
@@ -57,10 +57,10 @@ def main() -> None:
         for run in range(RUNS):
             new_date = "2026-12-05" if run % 2 == 0 else ""
             t0 = time.perf_counter()
-            changed = db.update(
-                "books",
-                where={"title": UPDATE_TARGET},
-                values={"lent_at": new_date},
+            changed = (
+                db.table("books")
+                .where("title", "=", UPDATE_TARGET)
+                .update(lent_at=new_date)
             )
             update_times.append(time.perf_counter() - t0)
             assert changed == 1
@@ -78,7 +78,9 @@ def main() -> None:
         size_after_first_delete = 0
         for idx, target in enumerate(DELETE_TARGETS):
             t0 = time.perf_counter()
-            deleted = db.delete("books", title=target)
+            deleted = (
+                db.table("books").where("title", "=", target).delete()
+            )
             delete_times.append(time.perf_counter() - t0)
             assert deleted == 1
             if idx == 0:

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import csv
 import keyword
+import operator
 import os
 import re
 import shutil
 import tempfile
 from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 TYPES: dict[str, type] = {"int": int, "str": str}
@@ -20,11 +22,144 @@ STRUCTURE_COLUMNS: dict[str, type] = {
     "column": str,
     "type": str,
 }
+OPERATORS: dict[str, Callable[[str | int, str | int], bool]] = {
+    "=": operator.eq
+}
 
 
 def _validate_name(kind: str, name: str) -> None:
     if not NAME.fullmatch(name) or keyword.iskeyword(name):
         raise ValueError(f"Bad {kind} name: {name}")
+
+
+@dataclass(frozen=True)
+class Query:
+    """An immutable table handle and query bound to one table."""
+
+    _db: BIDBMS = field(repr=False)
+    _table: str
+    _path: Path = field(repr=False)
+    _columns: dict[str, type] = field(repr=False)
+    _filters: tuple[tuple[str, str, str | int], ...] = ()
+
+    def where(self, column: str, op: str, value: str | int) -> Query:
+        if op not in OPERATORS:
+            supported = ", ".join(repr(k) for k in OPERATORS)
+            raise ValueError(
+                f"Unsupported operator: {op!r} (supported: {supported})"
+            )
+        self._db._validate(self._columns, {column: value})
+        return replace(
+            self, _filters=self._filters + ((column, op, value),)
+        )
+
+    def _matches(self, row: dict[str, str | int]) -> bool:
+        return all(
+            OPERATORS[op](row[col], val) for col, op, val in self._filters
+        )
+
+    def _require_mutable(self) -> None:
+        if self._table == STRUCTURE:
+            raise ValueError("Cannot modify _structure directly")
+
+    def insert(self, /, **values: str | int) -> dict[str, str | int]:
+        self._require_mutable()
+        if self._filters:
+            raise ValueError("insert() cannot be used with .where(...)")
+        ordered = self._db._prepare_row(self._columns, values)
+        with open(self._path, "a", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f, lineterminator="\n")
+            writer.writerow(ordered)
+        return dict(zip(self._columns, ordered))
+
+    def insert_many(
+        self, rows: Iterable[dict[str, str | int]]
+    ) -> int:
+        self._require_mutable()
+        if self._filters:
+            raise ValueError(
+                "insert_many() cannot be used with .where(...)"
+            )
+        if isinstance(rows, (str, bytes, dict)):
+            raise TypeError("rows must be an iterable of row dicts")
+        prepared: list[list[str | int]] = []
+        for raw in rows:
+            if not isinstance(raw, dict):
+                raise TypeError("Each row must be a dict")
+            prepared.append(self._db._prepare_row(self._columns, raw))
+        if not prepared:
+            return 0
+        with open(self._path, "a", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f, lineterminator="\n")
+            writer.writerows(prepared)
+        return len(prepared)
+
+    def all(self) -> list[dict[str, str | int]]:
+        return [
+            row
+            for row in self._db._scan(self._path, self._columns)
+            if self._matches(row)
+        ]
+
+    def update(self, /, **values: str | int) -> int:
+        self._require_mutable()
+        if not self._filters:
+            raise ValueError(
+                "update() requires at least one .where(...); "
+                "use .update_all(...) to update every row"
+            )
+        if not values:
+            raise ValueError("update() requires at least one column value")
+        self._db._validate(self._columns, values)
+        return self._db._rewrite(
+            self._table, self._path, self._columns, self._matches, values
+        )
+
+    def update_all(self, /, **values: str | int) -> int:
+        self._require_mutable()
+        if self._filters:
+            raise ValueError(
+                "update_all() cannot be used with .where(...); "
+                "use .update(...) instead"
+            )
+        if not values:
+            raise ValueError(
+                "update_all() requires at least one column value"
+            )
+        self._db._validate(self._columns, values)
+        return self._db._rewrite(
+            self._table,
+            self._path,
+            self._columns,
+            lambda _row: True,
+            values,
+        )
+
+    def delete(self) -> int:
+        self._require_mutable()
+        if not self._filters:
+            raise ValueError(
+                "delete() requires at least one .where(...); "
+                "use .delete_all() to delete every row"
+            )
+        return self._db._rewrite(
+            self._table, self._path, self._columns, self._matches, None
+        )
+
+    def delete_all(self) -> int:
+        self._require_mutable()
+        if self._filters:
+            raise ValueError(
+                "delete_all() cannot be used with .where(...); "
+                "use .delete() instead"
+            )
+        return self._db._rewrite(
+            self._table,
+            self._path,
+            self._columns,
+            lambda _row: True,
+            None,
+        )
 
 
 class BIDBMS:
@@ -49,10 +184,6 @@ class BIDBMS:
         if table not in tables:
             raise ValueError(f"Unknown table: {table}")
         return self.data_dir / f"{table}.csv"
-
-    def _require_mutable(self, table: str) -> None:
-        if table == STRUCTURE:
-            raise ValueError("Cannot modify _structure directly")
 
     def _validate(
         self, columns: dict[str, type], values: dict
@@ -155,125 +286,7 @@ class BIDBMS:
             for col, col_type in columns.items():
                 writer.writerow([table, col, col_type.__name__])
 
-    def insert(
-        self, table: str, /, **values: str | int
-    ) -> dict[str, str | int]:
-        self._require_mutable(table)
+    def table(self, table: str) -> Query:
         tables = self._load_structure()
         path = self._path(table, tables)
-        columns = tables[table]
-        ordered = self._prepare_row(columns, values)
-        with open(path, "a", newline="", encoding="utf-8") as f:
-            writer = csv.writer(f, lineterminator="\n")
-            writer.writerow(ordered)
-        return dict(zip(columns, ordered))
-
-    def insert_many(
-        self, table: str, rows: Iterable[dict[str, str | int]]
-    ) -> int:
-        self._require_mutable(table)
-        if isinstance(rows, (str, bytes, dict)):
-            raise TypeError("rows must be an iterable of row dicts")
-        tables = self._load_structure()
-        path = self._path(table, tables)
-        columns = tables[table]
-        prepared: list[list[str | int]] = []
-        for raw in rows:
-            if not isinstance(raw, dict):
-                raise TypeError("Each row must be a dict")
-            prepared.append(self._prepare_row(columns, raw))
-        if not prepared:
-            return 0
-        with open(path, "a", newline="", encoding="utf-8") as f:
-            writer = csv.writer(f, lineterminator="\n")
-            writer.writerows(prepared)
-        return len(prepared)
-
-    def find_by(
-        self, table: str, /, **filters: str | int
-    ) -> list[dict[str, str | int]]:
-        tables = self._load_structure()
-        path = self._path(table, tables)
-        columns = tables[table]
-        self._validate(columns, filters)
-        return [
-            row
-            for row in self._scan(path, columns)
-            if all(row[c] == v for c, v in filters.items())
-        ]
-
-    def update(
-        self,
-        table: str,
-        *,
-        where: dict[str, str | int],
-        values: dict[str, str | int],
-    ) -> int:
-        self._require_mutable(table)
-        if not isinstance(where, dict):
-            raise TypeError("where must be a dict")
-        if not isinstance(values, dict):
-            raise TypeError("values must be a dict")
-        if not where:
-            raise ValueError(
-                "update() requires a non-empty where dict; "
-                "use update_all() to update every row"
-            )
-        if not values:
-            raise ValueError("update() requires at least one column value")
-        tables = self._load_structure()
-        path = self._path(table, tables)
-        columns = tables[table]
-        self._validate(columns, where)
-        self._validate(columns, values)
-        return self._rewrite(
-            table,
-            path,
-            columns,
-            lambda row: all(row[c] == v for c, v in where.items()),
-            values,
-        )
-
-    def update_all(
-        self, table: str, /, **values: str | int
-    ) -> int:
-        self._require_mutable(table)
-        if not values:
-            raise ValueError(
-                "update_all() requires at least one column value"
-            )
-        tables = self._load_structure()
-        path = self._path(table, tables)
-        columns = tables[table]
-        self._validate(columns, values)
-        return self._rewrite(
-            table, path, columns, lambda _row: True, values
-        )
-
-    def delete(
-        self, table: str, /, **filters: str | int
-    ) -> int:
-        self._require_mutable(table)
-        if not filters:
-            raise ValueError(
-                "delete() requires at least one filter; "
-                "use delete_all() to delete every row"
-            )
-        tables = self._load_structure()
-        path = self._path(table, tables)
-        columns = tables[table]
-        self._validate(columns, filters)
-        return self._rewrite(
-            table,
-            path,
-            columns,
-            lambda row: all(row[c] == v for c, v in filters.items()),
-            None,
-        )
-
-    def delete_all(self, table: str) -> int:
-        self._require_mutable(table)
-        tables = self._load_structure()
-        path = self._path(table, tables)
-        columns = tables[table]
-        return self._rewrite(table, path, columns, lambda _row: True, None)
+        return Query(self, table, path, dict(tables[table]))

@@ -38,27 +38,27 @@ At home: Killing Commendatore (2017)
 
 ## Engine API
 
-`bidbms/engine.py` exposes `BIDBMS`:
+`bidbms/engine.py` exposes `BIDBMS` and `Query`:
 
 | Method | Behavior |
 |---|---|
 | `BIDBMS(data_dir)` | Points at a database folder (`str` or `Path`) without reading or creating files yet. |
 | `db.create_table(table, columns)` | Takes a mapping of column names to `int` or `str`, creates `<table>.csv` with its header row, and appends its columns to `_structure.csv` (creating the folder and structure table if needed). |
-| `db.insert(table, **values)` | Validates all columns and types, appends one row to `<table>.csv`, and returns it as a `dict`. |
-| `db.insert_many(table, rows)` | Validates an iterable of row `dict`s before writing, appends all rows in one file open, and returns the `int` count inserted. |
-| `db.find_by(table, **filters)` | Scans `<table>.csv`, verifies its header against `_structure.csv`, converts values to their column types, and returns matching rows as `dict`s. With no filters, returns every row. |
-| `db.update(table, *, where, values)` | Requires non-empty `where` and `values` dicts, streams updated rows into a temporary file in `data_dir`, flushes, copies permissions, swaps with `os.replace`, and returns the matched row count. |
-| `db.update_all(table, **values)` | Updates every row in `<table>.csv` through the same temp-file rewrite and returns the matched row count. |
-| `db.delete(table, **filters)` | Requires at least one filter, streams remaining rows into a temporary file in `data_dir`, flushes, copies permissions, swaps with `os.replace`, and returns the deleted row count. |
-| `db.delete_all(table)` | Removes every row from `<table>.csv` (keeping the header) through the same temp-file rewrite and returns the deleted row count. |
+| `q = db.table(table)` | Validates `table` against `_structure.csv` and returns an immutable `Query` handle for all row operations. |
+| `q.insert(**values)` | Validates all columns and types, appends one row to `<table>.csv`, and returns it as a `dict`. |
+| `q.insert_many(rows)` | Validates an iterable of row `dict`s before writing, appends all rows in one file open, and returns the `int` count inserted. |
+| `q.where(column, "=", value)` | Validates `column`, operator (`"="`), and exact value type eagerly, returning a new `Query`. |
+| `q.all()` | Scans `<table>.csv`, verifies its header against `_structure.csv`, converts values to their column types, and returns matching rows as `dict`s. |
+| `q.update(**values)` / `q.update_all(**values)` | Streams matching rows (or all rows) into a temporary file in `data_dir`, flushes, copies permissions, swaps with `os.replace`, and returns the matched row count. |
+| `q.delete()` / `q.delete_all()` | Streams non-matching rows (or header only) into a temporary file in `data_dir`, flushes, copies permissions, swaps with `os.replace`, and returns the deleted row count. |
 
 Notes:
 
 - Table and column names use lowercase letters, digits, and underscores, starting with a letter, and cannot be Python keywords.
-- `_structure` can be read with `find_by("_structure", ...)` and cannot be modified directly.
-- `update(...)` and `delete(...)` require at least one filter; full-table changes require calling `update_all(...)` or `delete_all(...)` explicitly.
+- `_structure` can be queried with `db.table("_structure")` and cannot be modified directly.
+- `.insert(...)`, `.insert_many(...)`, `.update_all(...)`, and `.delete_all()` refuse any `.where(...)`; `.update(...)` and `.delete()` require at least one `.where(...)`.
 - `int` columns reject `bool` (`True` and `False`).
-- Reading or modifying a table raises `FileNotFoundError` if `_structure.csv` does not exist yet.
+- `db.table(...)` raises `FileNotFoundError` if `_structure.csv` does not exist yet.
 
 ## Tests
 

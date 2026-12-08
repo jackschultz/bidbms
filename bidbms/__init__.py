@@ -1,3 +1,3 @@
-from .engine import BIDBMS
+from .engine import BIDBMS, Query
 
-__all__ = ["BIDBMS"]
+__all__ = ["BIDBMS", "Query"]
