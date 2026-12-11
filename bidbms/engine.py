@@ -41,6 +41,30 @@ class Query:
     _path: Path = field(repr=False)
     _columns: dict[str, type] = field(repr=False)
     _filters: tuple[tuple[str, str, str | int], ...] = ()
+    _select: tuple[str, ...] | None = None
+
+    def select(self, *columns: str) -> Query:
+        if not columns:
+            raise ValueError(
+                "select() requires at least one column (or '*')"
+            )
+        for col in columns:
+            if not isinstance(col, str):
+                raise TypeError("Column names must be str")
+        if "*" in columns:
+            if len(columns) > 1:
+                raise ValueError(
+                    "select('*') cannot be combined with other columns"
+                )
+            return replace(self, _select=tuple(self._columns))
+        seen: set[str] = set()
+        for col in columns:
+            if col not in self._columns:
+                raise ValueError(f"Unknown column: {col}")
+            if col in seen:
+                raise ValueError(f"Duplicate column in select(): {col}")
+            seen.add(col)
+        return replace(self, _select=columns)
 
     def where(self, column: str, op: str, value: str | int) -> Query:
         if op not in OPERATORS:
@@ -62,8 +86,13 @@ class Query:
         if self._table == STRUCTURE:
             raise ValueError("Cannot modify _structure directly")
 
+    def _require_no_select(self, method: str) -> None:
+        if self._select is not None:
+            raise ValueError(f"{method}() cannot be used with .select(...)")
+
     def insert(self, /, **values: str | int) -> dict[str, str | int]:
         self._require_mutable()
+        self._require_no_select("insert")
         if self._filters:
             raise ValueError("insert() cannot be used with .where(...)")
         ordered = self._db._prepare_row(self._columns, values)
@@ -76,6 +105,7 @@ class Query:
         self, rows: Iterable[dict[str, str | int]]
     ) -> int:
         self._require_mutable()
+        self._require_no_select("insert_many")
         if self._filters:
             raise ValueError(
                 "insert_many() cannot be used with .where(...)"
@@ -95,14 +125,20 @@ class Query:
         return len(prepared)
 
     def all(self) -> list[dict[str, str | int]]:
+        if self._select is None:
+            raise ValueError(
+                "all() requires .select(...); "
+                "pass .select('*') to return all columns"
+            )
         return [
-            row
+            {col: row[col] for col in self._select}
             for row in self._db._scan(self._path, self._columns)
             if self._matches(row)
         ]
 
     def update(self, /, **values: str | int) -> int:
         self._require_mutable()
+        self._require_no_select("update")
         if not self._filters:
             raise ValueError(
                 "update() requires at least one .where(...); "
@@ -117,6 +153,7 @@ class Query:
 
     def update_all(self, /, **values: str | int) -> int:
         self._require_mutable()
+        self._require_no_select("update_all")
         if self._filters:
             raise ValueError(
                 "update_all() cannot be used with .where(...); "
@@ -137,6 +174,7 @@ class Query:
 
     def delete(self) -> int:
         self._require_mutable()
+        self._require_no_select("delete")
         if not self._filters:
             raise ValueError(
                 "delete() requires at least one .where(...); "
@@ -148,6 +186,7 @@ class Query:
 
     def delete_all(self) -> int:
         self._require_mutable()
+        self._require_no_select("delete_all")
         if self._filters:
             raise ValueError(
                 "delete_all() cannot be used with .where(...); "

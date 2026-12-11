@@ -30,26 +30,26 @@ class TestBIDBMS(unittest.TestCase):
             db.create_table("BadName", {"name": str})
         self.assertFalse(fresh.exists())
         BIDBMS(fresh).create_table("items", {"name": str})
-        self.assertEqual(db.table("items").all(), [])
+        self.assertEqual(db.table("items").select("*").all(), [])
 
     def test_insert_and_query_see_tables_made_by_another_instance(
         self,
     ) -> None:
         reader = BIDBMS(self.data_dir)
-        self.assertEqual(reader.table("items").all(), [])
+        self.assertEqual(reader.table("items").select("*").all(), [])
         writer = BIDBMS(self.data_dir)
         writer.create_table("tags", {"label": str})
         row = reader.table("tags").insert(label="urgent")
-        self.assertEqual(reader.table("tags").all(), [row])
+        self.assertEqual(reader.table("tags").select("*").all(), [row])
 
     def test_accepts_a_string_path(self) -> None:
         db = BIDBMS(str(self.data_dir))
-        self.assertEqual(db.table("items").all(), [])
+        self.assertEqual(db.table("items").select("*").all(), [])
         fresh = str(Path(self._tmp.name) / "str_db")
         str_db = BIDBMS(fresh)
         str_db.create_table("notes", {"body": str})
         row = str_db.table("notes").insert(body="hello")
-        self.assertEqual(str_db.table("notes").all(), [row])
+        self.assertEqual(str_db.table("notes").select("*").all(), [row])
 
     def test_create_table_writes_the_structure_and_header(self) -> None:
         self.assertEqual(
@@ -59,18 +59,18 @@ class TestBIDBMS(unittest.TestCase):
         self.assertEqual(
             (self.data_dir / "items.csv").read_text(), "name,qty\n"
         )
-        self.assertEqual(BIDBMS(self.data_dir).table("items").all(), [])
+        self.assertEqual(BIDBMS(self.data_dir).table("items").select("*").all(), [])
 
     def test_create_table_allows_a_user_table_named_structure(
         self,
     ) -> None:
         self.db.create_table("structure", {"label": str})
         row = self.db.table("structure").insert(label="brick")
-        self.assertEqual(self.db.table("structure").all(), [row])
+        self.assertEqual(self.db.table("structure").select("*").all(), [row])
         self.assertEqual(
             self.db.table("_structure")
             .where("table", "=", "structure")
-            .all(),
+            .select("*").all(),
             [{"table": "structure", "column": "label", "type": "str"}],
         )
 
@@ -82,7 +82,7 @@ class TestBIDBMS(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.db.create_table("tags", {"name": str})
         self.assertEqual(
-            BIDBMS(self.data_dir).table("tags").all(), []
+            BIDBMS(self.data_dir).table("tags").select("*").all(), []
         )
 
     def test_create_table_rejects_bad_tables(self) -> None:
@@ -114,7 +114,7 @@ class TestBIDBMS(unittest.TestCase):
         rows = (
             self.db.table("_structure")
             .where("table", "=", "items")
-            .all()
+            .select("*").all()
         )
         self.assertEqual(
             rows,
@@ -164,10 +164,10 @@ class TestBIDBMS(unittest.TestCase):
             (self.data_dir / "items.csv").read_text(),
             "name,qty\nbolt,10\nnut,25\n",
         )
-        self.assertEqual(items.all(), [bolt, nut])
-        self.assertEqual(items.where("qty", "=", 25).all(), [nut])
+        self.assertEqual(items.select("*").all(), [bolt, nut])
+        self.assertEqual(items.where("qty", "=", 25).select("*").all(), [nut])
         self.assertEqual(
-            items.where("name", "=", "bolt").where("qty", "=", 25).all(),
+            items.where("name", "=", "bolt").where("qty", "=", 25).select("*").all(),
             [],
         )
 
@@ -179,7 +179,7 @@ class TestBIDBMS(unittest.TestCase):
             (self.data_dir / "notes.csv").read_text(),
             "title,tag\nfirst,\n",
         )
-        self.assertEqual(notes.where("tag", "=", "").all(), [row])
+        self.assertEqual(notes.where("tag", "=", "").select("*").all(), [row])
 
     def test_insert_rejects_bad_rows_without_writing(self) -> None:
         bad = [
@@ -207,7 +207,7 @@ class TestBIDBMS(unittest.TestCase):
             "qty,name\n10,bolt\n", encoding="utf-8"
         )
         with self.assertRaises(ValueError):
-            self.db.table("items").where("name", "=", "bolt").all()
+            self.db.table("items").where("name", "=", "bolt").select("*").all()
 
     def test_table_and_where_validate_eagerly_and_stay_immutable(
         self,
@@ -234,14 +234,14 @@ class TestBIDBMS(unittest.TestCase):
 
         bolts = items.where("name", "=", "bolt")
         ten_bolts = bolts.where("qty", "=", 10)
-        self.assertEqual(len(items.all()), 3)
-        self.assertEqual(len(bolts.all()), 2)
-        self.assertEqual(ten_bolts.all(), [{"name": "bolt", "qty": 10}])
+        self.assertEqual(len(items.select("*").all()), 3)
+        self.assertEqual(len(bolts.select("*").all()), 2)
+        self.assertEqual(ten_bolts.select("*").all(), [{"name": "bolt", "qty": 10}])
         with self.assertRaises(FrozenInstanceError):
             bolts._filters = ()  # type: ignore[misc]
         self.assertEqual(
             repr(bolts),
-            "Query(_table='items', _filters=(('name', '=', 'bolt'),))",
+            "Query(_table='items', _filters=(('name', '=', 'bolt'),), _select=None)",
         )
 
     def test_update_rewrites_matching_rows_and_preserves_order_and_mode(
@@ -294,7 +294,7 @@ class TestBIDBMS(unittest.TestCase):
 
         self.assertEqual(items.update_all(qty=0), 2)
         self.assertEqual(
-            items.all(),
+            items.select("*").all(),
             [{"name": "bolt", "qty": 0}, {"name": "nut", "qty": 0}],
         )
         self.assertEqual(items.delete_all(), 2)
@@ -345,7 +345,7 @@ class TestBIDBMS(unittest.TestCase):
         notes.insert(self="a", body="hello")
         count = notes.where("body", "=", "hello").update(self="b")
         self.assertEqual(count, 1)
-        self.assertEqual(notes.all(), [{"self": "b", "body": "hello"}])
+        self.assertEqual(notes.select("*").all(), [{"self": "b", "body": "hello"}])
 
     def test_insert_many_validates_batch_before_writing(self) -> None:
         items = self.db.table("items")
@@ -363,7 +363,7 @@ class TestBIDBMS(unittest.TestCase):
         with self.assertRaises(ValueError):
             items.insert_many([{"name": "bolt", "qty": 1}, {"name": "nut"}])
         # Nothing was written when a later row in the batch failed.
-        self.assertEqual(items.all(), [])
+        self.assertEqual(items.select("*").all(), [])
 
         count = items.insert_many(
             [
@@ -404,7 +404,7 @@ class TestBIDBMS(unittest.TestCase):
         self.assertEqual(removed, 1)
 
         self.assertEqual(
-            notes.all(),
+            notes.select("*").all(),
             [
                 {
                     "author": "Knausgård",
@@ -416,13 +416,78 @@ class TestBIDBMS(unittest.TestCase):
 
     def test_mutations_on_empty_table_return_zero(self) -> None:
         items = self.db.table("items")
-        self.assertEqual(items.all(), [])
+        self.assertEqual(items.select("*").all(), [])
         self.assertEqual(
             items.where("name", "=", "bolt").update(qty=1), 0
         )
         self.assertEqual(items.update_all(qty=1), 0)
         self.assertEqual(items.where("name", "=", "bolt").delete(), 0)
         self.assertEqual(items.delete_all(), 0)
+
+
+    def test_select_is_required_and_validates_eagerly(self) -> None:
+        items = self.db.table("items")
+        items.insert(name="bolt", qty=10)
+        items.insert(name="nut", qty=25)
+
+        with self.assertRaisesRegex(ValueError, r"select\('\*'\)"):
+            items.all()
+        with self.assertRaisesRegex(ValueError, r"select\('\*'\)"):
+            items.where("qty", "=", 25).all()
+
+        with self.assertRaises(ValueError):
+            items.select()
+        with self.assertRaises(TypeError):
+            items.select(123)  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            items.select("*", "name")
+        with self.assertRaises(ValueError):
+            items.select("*", "*")
+        with self.assertRaises(ValueError):
+            items.select("bogus")
+        with self.assertRaises(ValueError):
+            items.select("name", "name")
+
+        # Projection, column order, and chaining order independence
+        names_only = items.where("qty", "=", 25).select("name")
+        self.assertEqual(names_only.all(), [{"name": "nut"}])
+        self.assertEqual(
+            items.select("name").where("qty", "=", 25).all(),
+            [{"name": "nut"}],
+        )
+        reordered = items.select("qty", "name").where("name", "=", "bolt").all()
+        self.assertEqual(reordered, [{"qty": 10, "name": "bolt"}])
+        self.assertEqual(list(reordered[0]), ["qty", "name"])
+
+        # Immutable branching: base query stays unselected and override copies
+        with self.assertRaises(ValueError):
+            items.all()
+        all_cols = names_only.select("*")
+        self.assertEqual(names_only.all(), [{"name": "nut"}])
+        self.assertEqual(all_cols.all(), [{"name": "nut", "qty": 25}])
+        self.assertEqual(
+            repr(names_only),
+            "Query(_table='items', _filters=(('qty', '=', 25),), _select=('name',))",
+        )
+
+    def test_write_methods_refuse_select(self) -> None:
+        items = self.db.table("items")
+        items.insert(name="bolt", qty=10)
+        selected = items.select("name")
+        filtered_selected = items.where("name", "=", "bolt").select("name")
+
+        with self.assertRaises(ValueError):
+            selected.insert(name="nut", qty=5)
+        with self.assertRaises(ValueError):
+            selected.insert_many([{"name": "nut", "qty": 5}])
+        with self.assertRaises(ValueError):
+            filtered_selected.update(qty=20)
+        with self.assertRaises(ValueError):
+            selected.update_all(qty=20)
+        with self.assertRaises(ValueError):
+            filtered_selected.delete()
+        with self.assertRaises(ValueError):
+            selected.delete_all()
 
 
 if __name__ == "__main__":

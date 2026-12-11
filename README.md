@@ -48,7 +48,8 @@ At home: Killing Commendatore (2017)
 | `q.insert(**values)` | Validates all columns and types, appends one row to `<table>.csv`, and returns it as a `dict`. |
 | `q.insert_many(rows)` | Validates an iterable of row `dict`s before writing, appends all rows in one file open, and returns the `int` count inserted. |
 | `q.where(column, "=", value)` | Validates `column`, operator (`"="`), and exact value type eagerly, returning a new `Query`. |
-| `q.all()` | Scans `<table>.csv`, verifies its header against `_structure.csv`, converts values to their column types, and returns matching rows as `dict`s. |
+| `q.select(*columns)` | Validates column names (or `"*"` for all columns) eagerly and returns a new `Query`. Required before `.all()`. |
+| `q.all()` | Scans `<table>.csv`, verifies its header against `_structure.csv`, filters matching rows, projects the `.select(...)` columns, and returns rows as `dict`s. |
 | `q.update(**values)` / `q.update_all(**values)` | Streams matching rows (or all rows) into a temporary file in `data_dir`, flushes, copies permissions, swaps with `os.replace`, and returns the matched row count. |
 | `q.delete()` / `q.delete_all()` | Streams non-matching rows (or header only) into a temporary file in `data_dir`, flushes, copies permissions, swaps with `os.replace`, and returns the deleted row count. |
 
@@ -57,6 +58,7 @@ Notes:
 - Table and column names use lowercase letters, digits, and underscores, starting with a letter, and cannot be Python keywords.
 - `_structure` can be queried with `db.table("_structure")` and cannot be modified directly.
 - `.insert(...)`, `.insert_many(...)`, `.update_all(...)`, and `.delete_all()` refuse any `.where(...)`; `.update(...)` and `.delete()` require at least one `.where(...)`.
+- `.all()` requires `.select(...)` (pass `.select("*")` for all columns); write methods refuse `.select(...)`.
 - `int` columns reject `bool` (`True` and `False`).
 - `db.table(...)` raises `FileNotFoundError` if `_structure.csv` does not exist yet.
 

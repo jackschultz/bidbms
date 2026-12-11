@@ -8,6 +8,7 @@ db = BIDBMS("../data")
 murakami = (
     db.table("books")
     .where("author", "=", "Haruki Murakami")
+    .select("title", "year", "lent_at")
     .all()
 )
 
