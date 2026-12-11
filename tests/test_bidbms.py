@@ -469,6 +469,8 @@ class TestBIDBMS(unittest.TestCase):
             repr(names_only),
             "Query(_table='items', _filters=(('qty', '=', 25),), _select=('name',))",
         )
+        self.assertEqual(names_only._data_dir, self.data_dir)
+        self.assertFalse(hasattr(names_only, "_path"))
 
     def test_write_methods_refuse_select(self) -> None:
         items = self.db.table("items")

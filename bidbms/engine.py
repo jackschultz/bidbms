@@ -37,11 +37,14 @@ class Query:
     """An immutable table handle and query bound to one table."""
 
     _db: BIDBMS = field(repr=False)
+    _data_dir: Path = field(repr=False)
     _table: str
-    _path: Path = field(repr=False)
     _columns: dict[str, type] = field(repr=False)
     _filters: tuple[tuple[str, str, str | int], ...] = ()
     _select: tuple[str, ...] | None = None
+
+    def _table_path(self) -> Path:
+        return self._data_dir / f"{self._table}.csv"
 
     def select(self, *columns: str) -> Query:
         if not columns:
@@ -96,7 +99,9 @@ class Query:
         if self._filters:
             raise ValueError("insert() cannot be used with .where(...)")
         ordered = self._db._prepare_row(self._columns, values)
-        with open(self._path, "a", newline="", encoding="utf-8") as f:
+        with open(
+            self._table_path(), "a", newline="", encoding="utf-8"
+        ) as f:
             writer = csv.writer(f, lineterminator="\n")
             writer.writerow(ordered)
         return dict(zip(self._columns, ordered))
@@ -119,7 +124,9 @@ class Query:
             prepared.append(self._db._prepare_row(self._columns, raw))
         if not prepared:
             return 0
-        with open(self._path, "a", newline="", encoding="utf-8") as f:
+        with open(
+            self._table_path(), "a", newline="", encoding="utf-8"
+        ) as f:
             writer = csv.writer(f, lineterminator="\n")
             writer.writerows(prepared)
         return len(prepared)
@@ -132,7 +139,7 @@ class Query:
             )
         return [
             {col: row[col] for col in self._select}
-            for row in self._db._scan(self._path, self._columns)
+            for row in self._db._scan(self._table_path(), self._columns)
             if self._matches(row)
         ]
 
@@ -148,7 +155,11 @@ class Query:
             raise ValueError("update() requires at least one column value")
         self._db._validate(self._columns, values)
         return self._db._rewrite(
-            self._table, self._path, self._columns, self._matches, values
+            self._table,
+            self._table_path(),
+            self._columns,
+            self._matches,
+            values,
         )
 
     def update_all(self, /, **values: str | int) -> int:
@@ -166,7 +177,7 @@ class Query:
         self._db._validate(self._columns, values)
         return self._db._rewrite(
             self._table,
-            self._path,
+            self._table_path(),
             self._columns,
             lambda _row: True,
             values,
@@ -181,7 +192,11 @@ class Query:
                 "use .delete_all() to delete every row"
             )
         return self._db._rewrite(
-            self._table, self._path, self._columns, self._matches, None
+            self._table,
+            self._table_path(),
+            self._columns,
+            self._matches,
+            None,
         )
 
     def delete_all(self) -> int:
@@ -194,7 +209,7 @@ class Query:
             )
         return self._db._rewrite(
             self._table,
-            self._path,
+            self._table_path(),
             self._columns,
             lambda _row: True,
             None,
@@ -216,13 +231,6 @@ class BIDBMS:
             columns = tables.setdefault(row["table"], {})
             columns[row["column"]] = TYPES[row["type"]]
         return tables
-
-    def _path(
-        self, table: str, tables: dict[str, dict[str, type]]
-    ) -> Path:
-        if table not in tables:
-            raise ValueError(f"Unknown table: {table}")
-        return self.data_dir / f"{table}.csv"
 
     def _validate(
         self, columns: dict[str, type], values: dict
@@ -327,5 +335,6 @@ class BIDBMS:
 
     def table(self, table: str) -> Query:
         tables = self._load_structure()
-        path = self._path(table, tables)
-        return Query(self, table, path, dict(tables[table]))
+        if table not in tables:
+            raise ValueError(f"Unknown table: {table}")
+        return Query(self, self.data_dir, table, dict(tables[table]))
