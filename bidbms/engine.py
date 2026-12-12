@@ -53,11 +53,15 @@ class Query:
         )
 
     def sql(self) -> tuple[str, list[str | int]]:
-        cols = (
-            ", ".join(str(col) for col in self._select)
-            if self._select
-            else "*"
-        )
+        """Format this query as a SELECT and its parameters, for reading.
+
+        Like .all(), it needs .select(...), so there is no hidden
+        SELECT *. Nothing runs the result. Table and column names are
+        written as given, not checked against _structure.csv or quoted,
+        so a name that is an SQL keyword, such as table or order, makes
+        SQL that PostgreSQL and SQLite reject.
+        """
+        cols = ", ".join(self._require_select("sql"))
         parts = [f"SELECT {cols} FROM {self._table}"]
         params: list[str | int] = []
         if self._filters:
@@ -72,12 +76,11 @@ class Query:
             raise ValueError(f"Unknown table: {self._table}")
         return tables[self._table]
 
-    def _resolve_select(
-        self, columns: dict[str, type]
-    ) -> tuple[str, ...]:
+    def _require_select(self, method: str) -> tuple[str, ...]:
+        """Check the select's shape, which needs no disk read."""
         if self._select is None:
             raise ValueError(
-                "all() requires .select(...); "
+                f"{method}() requires .select(...); "
                 "pass .select('*') to return all columns"
             )
         if not self._select:
@@ -87,20 +90,26 @@ class Query:
         for col in self._select:
             if not isinstance(col, str):
                 raise TypeError("Column names must be str")
-        if "*" in self._select:
-            if len(self._select) > 1:
-                raise ValueError(
-                    "select('*') cannot be combined with other columns"
-                )
+        if "*" in self._select and len(self._select) > 1:
+            raise ValueError(
+                "select('*') cannot be combined with other columns"
+            )
+        return self._select
+
+    def _resolve_select(
+        self, columns: dict[str, type]
+    ) -> tuple[str, ...]:
+        selected = self._require_select("all")
+        if selected == ("*",):
             return tuple(columns)
         seen: set[str] = set()
-        for col in self._select:
+        for col in selected:
             if col not in columns:
                 raise ValueError(f"Unknown column: {col}")
             if col in seen:
                 raise ValueError(f"Duplicate column in select(): {col}")
             seen.add(col)
-        return self._select
+        return selected
 
     def _validate_filters(self, columns: dict[str, type]) -> None:
         for col, op, val in self._filters:

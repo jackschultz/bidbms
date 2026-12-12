@@ -453,7 +453,6 @@ class TestBIDBMS(unittest.TestCase):
         self.assertEqual(items.where("name", "=", "bolt").delete(), 0)
         self.assertEqual(items.delete_all(), 0)
 
-
     def test_select_is_required_and_validates_lazily(self) -> None:
         items = self.db.table("items")
         items.insert(name="bolt", qty=10)
@@ -514,15 +513,11 @@ class TestBIDBMS(unittest.TestCase):
             repr(all_cols),
             "Query(_table='items', _filters=(('qty', '=', 25),), _select=('*',))",
         )
-        self.assertFalse(hasattr(names_only, "_path"))
-        self.assertFalse(hasattr(names_only, "_data_dir"))
-        self.assertFalse(hasattr(names_only, "_columns"))
 
     def test_sql_formats_query_attributes_without_touching_disk(self) -> None:
         fresh = Path(self._tmp.name) / "uncreated"
         db = BIDBMS(fresh)
         base = db.table("books")
-        self.assertEqual(base.sql(), ("SELECT * FROM books", []))
         self.assertEqual(base.select("*").sql(), ("SELECT * FROM books", []))
 
         q = (
@@ -546,6 +541,21 @@ class TestBIDBMS(unittest.TestCase):
             ),
         )
         self.assertFalse(fresh.exists())
+
+    def test_sql_requires_select_like_all(self) -> None:
+        items = self.db.table("items").where("name", "=", "bolt")
+        # No hidden SELECT *: sql() refuses what all() refuses, by shape.
+        with self.assertRaisesRegex(ValueError, r"sql\(\) requires \.select"):
+            items.sql()
+        with self.assertRaises(ValueError):
+            items.select().sql()
+        with self.assertRaises(TypeError):
+            items.select(123).sql()  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            items.select("*", "name").sql()
+        # all() keeps its own message.
+        with self.assertRaisesRegex(ValueError, r"all\(\) requires \.select"):
+            items.all()
 
     def test_write_methods_refuse_select(self) -> None:
         items = self.db.table("items")

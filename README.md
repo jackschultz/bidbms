@@ -48,8 +48,8 @@ At home: Killing Commendatore (2017)
 | `q.insert(**values)` | Validates the table, columns, and types, appends one row to `<table>.csv`, and returns it as a `dict`. |
 | `q.insert_many(rows)` | Validates an iterable of row `dict`s before writing, appends all rows in one file open, and returns the `int` count inserted. |
 | `q.where(column, "=", value)` | Records a `(column, op, value)` filter and returns a new `Query` without touching disk. |
-| `q.select(*columns)` | Records selected column names (or `"*"` for all columns) and returns a new `Query` without touching disk. Required before `.all()`. |
-| `q.sql()` | Formats the query's attributes into a `(sql_string, params)` tuple without touching disk. |
+| `q.select(*columns)` | Records selected column names (or `"*"` for all columns) and returns a new `Query` without touching disk. Required before `.all()` and `.sql()`. |
+| `q.sql()` | Formats the query's attributes as a `SELECT` in a `(sql_string, params)` tuple, for reading, without touching disk. Nothing runs it. |
 | `q.all()` | Reads `_structure.csv`, validates table, columns, operators, and types, scans `<table>.csv`, filters matching rows, projects `.select(...)`, and returns rows as `dict`s. |
 | `q.update(**values)` / `q.update_all(**values)` | Reads `_structure.csv`, validates filters and values, streams matching rows (or all rows) into a temporary file in `data_dir`, flushes, copies permissions, swaps with `os.replace`, and returns the matched row count. |
 | `q.delete()` / `q.delete_all()` | Reads `_structure.csv`, validates filters, streams non-matching rows (or header only) into a temporary file in `data_dir`, flushes, copies permissions, swaps with `os.replace`, and returns the deleted row count. |
@@ -60,7 +60,8 @@ Notes:
 - `_structure` can be queried with `db.table("_structure")` and cannot be modified directly.
 - Query building (`db.table`, `.where`, `.select`, `repr(q)`, `q.sql()`) touches zero files; validation runs when a terminal method executes.
 - `.insert(...)`, `.insert_many(...)`, `.update_all(...)`, and `.delete_all()` refuse any `.where(...)`; `.update(...)` and `.delete()` require at least one `.where(...)`.
-- `.all()` requires `.select(...)` (pass `.select("*")` for all columns); write methods refuse `.select(...)`.
+- `.all()` and `.sql()` require `.select(...)` (pass `.select("*")` for all columns); write methods refuse `.select(...)`.
+- `.sql()` writes table and column names as given, not checked against `_structure.csv` or quoted, so a name that is an SQL keyword, such as `table` or `order`, gives SQL that PostgreSQL and SQLite reject.
 - `int` columns reject `bool` (`True` and `False`).
 - Terminal methods raise `FileNotFoundError` if `_structure.csv` does not exist yet.
 
