@@ -20,17 +20,31 @@ class TestBIDBMS(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def test_init_does_not_touch_the_filesystem(self) -> None:
+    def test_init_and_query_building_do_not_touch_the_filesystem(self) -> None:
         fresh = Path(self._tmp.name) / "fresh"
         db = BIDBMS(fresh)
         self.assertFalse(fresh.exists())
-        with self.assertRaises(FileNotFoundError):
+        pending = (
             db.table("items")
+            .where("name", "=", "bolt")
+            .select("*")
+        )
+        self.assertEqual(
+            repr(pending),
+            "Query(_table='items', _filters=(('name', '=', 'bolt'),), _select=('*',))",
+        )
+        self.assertEqual(
+            pending.sql(),
+            ("SELECT * FROM items WHERE name = ?", ["bolt"]),
+        )
+        self.assertFalse(fresh.exists())
+        with self.assertRaises(FileNotFoundError):
+            pending.all()
         with self.assertRaises(ValueError):
             db.create_table("BadName", {"name": str})
         self.assertFalse(fresh.exists())
         BIDBMS(fresh).create_table("items", {"name": str})
-        self.assertEqual(db.table("items").select("*").all(), [])
+        self.assertEqual(pending.all(), [])
 
     def test_insert_and_query_see_tables_made_by_another_instance(
         self,
@@ -153,7 +167,7 @@ class TestBIDBMS(unittest.TestCase):
             (self.data_dir / "tags.csv").read_text(), "label\nkept\n"
         )
         with self.assertRaises(ValueError):
-            self.db.table("tags")
+            self.db.table("tags").select("*").all()
 
     def test_insert_appends_and_where_filters(self) -> None:
         items = self.db.table("items")
@@ -209,7 +223,7 @@ class TestBIDBMS(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.db.table("items").where("name", "=", "bolt").select("*").all()
 
-    def test_table_and_where_validate_eagerly_and_stay_immutable(
+    def test_table_and_where_validate_lazily_and_stay_immutable(
         self,
     ) -> None:
         items = self.db.table("items")
@@ -217,20 +231,35 @@ class TestBIDBMS(unittest.TestCase):
         items.insert(name="bolt", qty=20)
         items.insert(name="nut", qty=10)
 
+        # Building invalid queries succeeds without reading disk; terminals validate.
+        missing = self.db.table("missing").select("*")
+        bad_col = items.where("bogus", "=", "x")
+        bad_gt = items.where("qty", ">", 5)
+        bad_in = items.where("qty", "in", [5])  # type: ignore[arg-type]
+        bad_is = items.where("qty", "is", None)  # type: ignore[arg-type]
+        bad_str = items.where("qty", "=", "10")
+        bad_bool = items.where("qty", "=", True)
+
         with self.assertRaises(ValueError):
-            self.db.table("missing")
+            missing.all()
         with self.assertRaises(ValueError):
-            items.where("bogus", "=", "x")
+            self.db.table("missing").insert_many([])
         with self.assertRaises(ValueError):
-            items.where("qty", ">", 5)
+            bad_col.select("*").all()
         with self.assertRaises(ValueError):
-            items.where("qty", "in", [5])  # type: ignore[arg-type]
+            bad_col.delete()
         with self.assertRaises(ValueError):
-            items.where("qty", "is", None)  # type: ignore[arg-type]
+            bad_col.update(qty=1)
+        with self.assertRaises(ValueError):
+            bad_gt.select("*").all()
+        with self.assertRaisesRegex(ValueError, "Unsupported operator"):
+            bad_in.select("*").all()
+        with self.assertRaisesRegex(ValueError, "Unsupported operator"):
+            bad_is.select("*").all()
         with self.assertRaises(TypeError):
-            items.where("qty", "=", "10")
+            bad_str.select("*").all()
         with self.assertRaises(TypeError):
-            items.where("qty", "=", True)
+            bad_bool.select("*").all()
 
         bolts = items.where("name", "=", "bolt")
         ten_bolts = bolts.where("qty", "=", 10)
@@ -425,7 +454,7 @@ class TestBIDBMS(unittest.TestCase):
         self.assertEqual(items.delete_all(), 0)
 
 
-    def test_select_is_required_and_validates_eagerly(self) -> None:
+    def test_select_is_required_and_validates_lazily(self) -> None:
         items = self.db.table("items")
         items.insert(name="bolt", qty=10)
         items.insert(name="nut", qty=25)
@@ -435,18 +464,30 @@ class TestBIDBMS(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"select\('\*'\)"):
             items.where("qty", "=", 25).all()
 
+        # Invalid .select() calls only fail at execution, and can be overridden first.
+        bad_empty = items.select()
+        bad_type = items.select(123)  # type: ignore[arg-type]
+        bad_star_mix = items.select("*", "name")
+        bad_star_dup = items.select("*", "*")
+        bad_unknown = items.select("bogus")
+        bad_dup = items.select("name", "name")
+
         with self.assertRaises(ValueError):
-            items.select()
+            bad_empty.all()
         with self.assertRaises(TypeError):
-            items.select(123)  # type: ignore[arg-type]
+            bad_type.all()
         with self.assertRaises(ValueError):
-            items.select("*", "name")
+            bad_star_mix.all()
         with self.assertRaises(ValueError):
-            items.select("*", "*")
+            bad_star_dup.all()
         with self.assertRaises(ValueError):
-            items.select("bogus")
+            bad_unknown.all()
         with self.assertRaises(ValueError):
-            items.select("name", "name")
+            bad_dup.all()
+        self.assertEqual(
+            bad_unknown.select("name").where("qty", "=", 25).all(),
+            [{"name": "nut"}],
+        )
 
         # Projection, column order, and chaining order independence
         names_only = items.where("qty", "=", 25).select("name")
@@ -469,8 +510,42 @@ class TestBIDBMS(unittest.TestCase):
             repr(names_only),
             "Query(_table='items', _filters=(('qty', '=', 25),), _select=('name',))",
         )
-        self.assertEqual(names_only._data_dir, self.data_dir)
+        self.assertEqual(
+            repr(all_cols),
+            "Query(_table='items', _filters=(('qty', '=', 25),), _select=('*',))",
+        )
         self.assertFalse(hasattr(names_only, "_path"))
+        self.assertFalse(hasattr(names_only, "_data_dir"))
+        self.assertFalse(hasattr(names_only, "_columns"))
+
+    def test_sql_formats_query_attributes_without_touching_disk(self) -> None:
+        fresh = Path(self._tmp.name) / "uncreated"
+        db = BIDBMS(fresh)
+        base = db.table("books")
+        self.assertEqual(base.sql(), ("SELECT * FROM books", []))
+        self.assertEqual(base.select("*").sql(), ("SELECT * FROM books", []))
+
+        q = (
+            base.where("author", "=", "Haruki Murakami")
+            .select("title", "year", "lent_at")
+        )
+        self.assertEqual(
+            q.sql(),
+            (
+                "SELECT title, year, lent_at FROM books WHERE author = ?",
+                ["Haruki Murakami"],
+            ),
+        )
+        chained = q.where("year", "=", 1994)
+        self.assertEqual(
+            chained.sql(),
+            (
+                "SELECT title, year, lent_at FROM books "
+                "WHERE author = ? AND year = ?",
+                ["Haruki Murakami", 1994],
+            ),
+        )
+        self.assertFalse(fresh.exists())
 
     def test_write_methods_refuse_select(self) -> None:
         items = self.db.table("items")

@@ -34,51 +34,83 @@ def _validate_name(kind: str, name: str) -> None:
 
 @dataclass(frozen=True)
 class Query:
-    """An immutable table handle and query bound to one table."""
+    """An immutable query bound to one table."""
 
     _db: BIDBMS = field(repr=False)
-    _data_dir: Path = field(repr=False)
     _table: str
-    _columns: dict[str, type] = field(repr=False)
     _filters: tuple[tuple[str, str, str | int], ...] = ()
     _select: tuple[str, ...] | None = None
 
     def _table_path(self) -> Path:
-        return self._data_dir / f"{self._table}.csv"
+        return self._db.data_dir / f"{self._table}.csv"
 
     def select(self, *columns: str) -> Query:
-        if not columns:
+        return replace(self, _select=columns)
+
+    def where(self, column: str, op: str, value: str | int) -> Query:
+        return replace(
+            self, _filters=self._filters + ((column, op, value),)
+        )
+
+    def sql(self) -> tuple[str, list[str | int]]:
+        cols = (
+            ", ".join(str(col) for col in self._select)
+            if self._select
+            else "*"
+        )
+        parts = [f"SELECT {cols} FROM {self._table}"]
+        params: list[str | int] = []
+        if self._filters:
+            clauses = [f"{col} {op} ?" for col, op, _ in self._filters]
+            parts.append("WHERE " + " AND ".join(clauses))
+            params = [val for _, _, val in self._filters]
+        return " ".join(parts), params
+
+    def _resolve(self) -> dict[str, type]:
+        tables = self._db._load_structure()
+        if self._table not in tables:
+            raise ValueError(f"Unknown table: {self._table}")
+        return tables[self._table]
+
+    def _resolve_select(
+        self, columns: dict[str, type]
+    ) -> tuple[str, ...]:
+        if self._select is None:
+            raise ValueError(
+                "all() requires .select(...); "
+                "pass .select('*') to return all columns"
+            )
+        if not self._select:
             raise ValueError(
                 "select() requires at least one column (or '*')"
             )
-        for col in columns:
+        for col in self._select:
             if not isinstance(col, str):
                 raise TypeError("Column names must be str")
-        if "*" in columns:
-            if len(columns) > 1:
+        if "*" in self._select:
+            if len(self._select) > 1:
                 raise ValueError(
                     "select('*') cannot be combined with other columns"
                 )
-            return replace(self, _select=tuple(self._columns))
+            return tuple(columns)
         seen: set[str] = set()
-        for col in columns:
-            if col not in self._columns:
+        for col in self._select:
+            if col not in columns:
                 raise ValueError(f"Unknown column: {col}")
             if col in seen:
                 raise ValueError(f"Duplicate column in select(): {col}")
             seen.add(col)
-        return replace(self, _select=columns)
+        return self._select
 
-    def where(self, column: str, op: str, value: str | int) -> Query:
-        if op not in OPERATORS:
-            supported = ", ".join(repr(k) for k in OPERATORS)
-            raise ValueError(
-                f"Unsupported operator: {op!r} (supported: {supported})"
-            )
-        self._db._validate(self._columns, {column: value})
-        return replace(
-            self, _filters=self._filters + ((column, op, value),)
-        )
+    def _validate_filters(self, columns: dict[str, type]) -> None:
+        for col, op, val in self._filters:
+            if op not in OPERATORS:
+                supported = ", ".join(repr(k) for k in OPERATORS)
+                raise ValueError(
+                    f"Unsupported operator: {op!r} "
+                    f"(supported: {supported})"
+                )
+            self._db._validate(columns, {col: val})
 
     def _matches(self, row: dict[str, str | int]) -> bool:
         return all(
@@ -98,13 +130,14 @@ class Query:
         self._require_no_select("insert")
         if self._filters:
             raise ValueError("insert() cannot be used with .where(...)")
-        ordered = self._db._prepare_row(self._columns, values)
+        columns = self._resolve()
+        ordered = self._db._prepare_row(columns, values)
         with open(
             self._table_path(), "a", newline="", encoding="utf-8"
         ) as f:
             writer = csv.writer(f, lineterminator="\n")
             writer.writerow(ordered)
-        return dict(zip(self._columns, ordered))
+        return dict(zip(columns, ordered))
 
     def insert_many(
         self, rows: Iterable[dict[str, str | int]]
@@ -117,11 +150,12 @@ class Query:
             )
         if isinstance(rows, (str, bytes, dict)):
             raise TypeError("rows must be an iterable of row dicts")
+        columns = self._resolve()
         prepared: list[list[str | int]] = []
         for raw in rows:
             if not isinstance(raw, dict):
                 raise TypeError("Each row must be a dict")
-            prepared.append(self._db._prepare_row(self._columns, raw))
+            prepared.append(self._db._prepare_row(columns, raw))
         if not prepared:
             return 0
         with open(
@@ -132,14 +166,12 @@ class Query:
         return len(prepared)
 
     def all(self) -> list[dict[str, str | int]]:
-        if self._select is None:
-            raise ValueError(
-                "all() requires .select(...); "
-                "pass .select('*') to return all columns"
-            )
+        columns = self._resolve()
+        selected = self._resolve_select(columns)
+        self._validate_filters(columns)
         return [
-            {col: row[col] for col in self._select}
-            for row in self._db._scan(self._table_path(), self._columns)
+            {col: row[col] for col in selected}
+            for row in self._db._scan(self._table_path(), columns)
             if self._matches(row)
         ]
 
@@ -153,11 +185,13 @@ class Query:
             )
         if not values:
             raise ValueError("update() requires at least one column value")
-        self._db._validate(self._columns, values)
+        columns = self._resolve()
+        self._validate_filters(columns)
+        self._db._validate(columns, values)
         return self._db._rewrite(
             self._table,
             self._table_path(),
-            self._columns,
+            columns,
             self._matches,
             values,
         )
@@ -174,11 +208,12 @@ class Query:
             raise ValueError(
                 "update_all() requires at least one column value"
             )
-        self._db._validate(self._columns, values)
+        columns = self._resolve()
+        self._db._validate(columns, values)
         return self._db._rewrite(
             self._table,
             self._table_path(),
-            self._columns,
+            columns,
             lambda _row: True,
             values,
         )
@@ -191,10 +226,12 @@ class Query:
                 "delete() requires at least one .where(...); "
                 "use .delete_all() to delete every row"
             )
+        columns = self._resolve()
+        self._validate_filters(columns)
         return self._db._rewrite(
             self._table,
             self._table_path(),
-            self._columns,
+            columns,
             self._matches,
             None,
         )
@@ -207,10 +244,11 @@ class Query:
                 "delete_all() cannot be used with .where(...); "
                 "use .delete() instead"
             )
+        columns = self._resolve()
         return self._db._rewrite(
             self._table,
             self._table_path(),
-            self._columns,
+            columns,
             lambda _row: True,
             None,
         )
@@ -334,7 +372,4 @@ class BIDBMS:
                 writer.writerow([table, col, col_type.__name__])
 
     def table(self, table: str) -> Query:
-        tables = self._load_structure()
-        if table not in tables:
-            raise ValueError(f"Unknown table: {table}")
-        return Query(self, self.data_dir, table, dict(tables[table]))
+        return Query(self, table)

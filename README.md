@@ -44,23 +44,25 @@ At home: Killing Commendatore (2017)
 |---|---|
 | `BIDBMS(data_dir)` | Points at a database folder (`str` or `Path`) without reading or creating files yet. |
 | `db.create_table(table, columns)` | Takes a mapping of column names to `int` or `str`, creates `<table>.csv` with its header row, and appends its columns to `_structure.csv` (creating the folder and structure table if needed). |
-| `q = db.table(table)` | Validates `table` against `_structure.csv` and returns an immutable `Query` handle for all row operations. |
-| `q.insert(**values)` | Validates all columns and types, appends one row to `<table>.csv`, and returns it as a `dict`. |
+| `q = db.table(table)` | Returns an immutable `Query` bound to `table` without reading disk yet. |
+| `q.insert(**values)` | Validates the table, columns, and types, appends one row to `<table>.csv`, and returns it as a `dict`. |
 | `q.insert_many(rows)` | Validates an iterable of row `dict`s before writing, appends all rows in one file open, and returns the `int` count inserted. |
-| `q.where(column, "=", value)` | Validates `column`, operator (`"="`), and exact value type eagerly, returning a new `Query`. |
-| `q.select(*columns)` | Validates column names (or `"*"` for all columns) eagerly and returns a new `Query`. Required before `.all()`. |
-| `q.all()` | Scans `<table>.csv`, verifies its header against `_structure.csv`, filters matching rows, projects the `.select(...)` columns, and returns rows as `dict`s. |
-| `q.update(**values)` / `q.update_all(**values)` | Streams matching rows (or all rows) into a temporary file in `data_dir`, flushes, copies permissions, swaps with `os.replace`, and returns the matched row count. |
-| `q.delete()` / `q.delete_all()` | Streams non-matching rows (or header only) into a temporary file in `data_dir`, flushes, copies permissions, swaps with `os.replace`, and returns the deleted row count. |
+| `q.where(column, "=", value)` | Records a `(column, op, value)` filter and returns a new `Query` without touching disk. |
+| `q.select(*columns)` | Records selected column names (or `"*"` for all columns) and returns a new `Query` without touching disk. Required before `.all()`. |
+| `q.sql()` | Formats the query's attributes into a `(sql_string, params)` tuple without touching disk. |
+| `q.all()` | Reads `_structure.csv`, validates table, columns, operators, and types, scans `<table>.csv`, filters matching rows, projects `.select(...)`, and returns rows as `dict`s. |
+| `q.update(**values)` / `q.update_all(**values)` | Reads `_structure.csv`, validates filters and values, streams matching rows (or all rows) into a temporary file in `data_dir`, flushes, copies permissions, swaps with `os.replace`, and returns the matched row count. |
+| `q.delete()` / `q.delete_all()` | Reads `_structure.csv`, validates filters, streams non-matching rows (or header only) into a temporary file in `data_dir`, flushes, copies permissions, swaps with `os.replace`, and returns the deleted row count. |
 
 Notes:
 
 - Table and column names use lowercase letters, digits, and underscores, starting with a letter, and cannot be Python keywords.
 - `_structure` can be queried with `db.table("_structure")` and cannot be modified directly.
+- Query building (`db.table`, `.where`, `.select`, `repr(q)`, `q.sql()`) touches zero files; validation runs when a terminal method executes.
 - `.insert(...)`, `.insert_many(...)`, `.update_all(...)`, and `.delete_all()` refuse any `.where(...)`; `.update(...)` and `.delete()` require at least one `.where(...)`.
 - `.all()` requires `.select(...)` (pass `.select("*")` for all columns); write methods refuse `.select(...)`.
 - `int` columns reject `bool` (`True` and `False`).
-- `db.table(...)` raises `FileNotFoundError` if `_structure.csv` does not exist yet.
+- Terminal methods raise `FileNotFoundError` if `_structure.csv` does not exist yet.
 
 ## Tests
 
