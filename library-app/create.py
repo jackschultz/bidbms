@@ -3,16 +3,20 @@ import csv
 from bidbms import BIDBMS
 
 db = BIDBMS("../data")
+item_numbers = db.create_sequence("item_numbers")
 db.create_table(
     "books",
     {
+        "id": int,
         "title": str,
         "author": str,
         "year": int,
         "copy": int,
         "lent_at": str,
     },
-    primary_key=("title", "author", "copy"),
+    primary_key="id",
+    unique=[("title", "author", "copy")],
+    defaults={"id": item_numbers, "copy": 1, "lent_at": ""},
 )
 books = db.table("books")
 with open("books.csv", newline="", encoding="utf-8") as f:

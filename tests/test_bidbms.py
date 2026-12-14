@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from dataclasses import FrozenInstanceError
 from pathlib import Path
+from unittest import mock
 
 from bidbms import BIDBMS, IntegrityError
 
@@ -74,15 +75,19 @@ class TestBIDBMS(unittest.TestCase):
     def test_create_table_writes_structure_keys_and_header(self) -> None:
         self.assertEqual(
             (self.data_dir / "_structure.csv").read_text(),
-            "table,column,type\n"
-            "items,sku,str\n"
-            "items,name,str\n"
-            "items,qty,int\n",
+            "table,column,type,default\n"
+            "items,sku,str,\n"
+            "items,name,str,\n"
+            "items,qty,int,\n",
         )
         self.assertEqual(
             (self.data_dir / "_keys.csv").read_text(),
             "table,constraint,kind,position,column\n"
             "items,1,primary,1,sku\n",
+        )
+        self.assertEqual(
+            (self.data_dir / "_sequences.csv").read_text(),
+            "name,last_value,is_called\n",
         )
         self.assertEqual(
             (self.data_dir / "items.csv").read_text(), "sku,name,qty\n"
@@ -106,7 +111,12 @@ class TestBIDBMS(unittest.TestCase):
             .select("*")
             .all(),
             [
-                {"table": "structure", "column": "label", "type": "str"}
+                {
+                    "table": "structure",
+                    "column": "label",
+                    "type": "str",
+                    "default": "",
+                }
             ],
         )
 
@@ -129,6 +139,7 @@ class TestBIDBMS(unittest.TestCase):
             ("_items", {"name": str}, "name"),
             ("_structure", {"name": str}, "name"),
             ("_keys", {"name": str}, "name"),
+            ("_sequences", {"name": str}, "name"),
             ("../outside", {"name": str}, "name"),
             ("Items2", {"name": str}, "name"),
             ("empty", {}, "name"),
@@ -217,9 +228,9 @@ class TestBIDBMS(unittest.TestCase):
         self.assertEqual(
             rows,
             [
-                {"table": "items", "column": "sku", "type": "str"},
-                {"table": "items", "column": "name", "type": "str"},
-                {"table": "items", "column": "qty", "type": "int"},
+                {"table": "items", "column": "sku", "type": "str", "default": ""},
+                {"table": "items", "column": "name", "type": "str", "default": ""},
+                {"table": "items", "column": "qty", "type": "int", "default": ""},
             ],
         )
         key_rows = (
@@ -238,7 +249,7 @@ class TestBIDBMS(unittest.TestCase):
             ],
         )
 
-        for sys_table in ("_structure", "_keys"):
+        for sys_table in ("_structure", "_keys", "_sequences"):
             with self.subTest(sys_table=sys_table):
                 t = self.db.table(sys_table)
                 with self.assertRaises(ValueError):
@@ -527,7 +538,13 @@ class TestBIDBMS(unittest.TestCase):
         self.assertEqual((self.data_dir / "accounts.csv").read_text(), before)
         self.assertEqual(
             sorted(p.name for p in self.data_dir.iterdir()),
-            ["_keys.csv", "_structure.csv", "accounts.csv", "items.csv"],
+            [
+                "_keys.csv",
+                "_sequences.csv",
+                "_structure.csv",
+                "accounts.csv",
+                "items.csv",
+            ],
         )
 
         # Updating a primary key to an unused value succeeds (e.g. fixing a typo).
@@ -672,7 +689,7 @@ class TestBIDBMS(unittest.TestCase):
         self.assertEqual(items.where("name", "=", "washer").update(qty=1), 0)
         self.assertEqual(
             sorted(p.name for p in self.data_dir.iterdir()),
-            ["_keys.csv", "_structure.csv", "items.csv"],
+            ["_keys.csv", "_sequences.csv", "_structure.csv", "items.csv"],
         )
 
     def test_update_all_and_delete_all_enforce_filter_rules(self) -> None:
@@ -739,7 +756,7 @@ class TestBIDBMS(unittest.TestCase):
             items.where("name", "=", "bolt").update(qty=20)
         self.assertEqual(
             sorted(p.name for p in self.data_dir.iterdir()),
-            ["_keys.csv", "_structure.csv", "items.csv"],
+            ["_keys.csv", "_sequences.csv", "_structure.csv", "items.csv"],
         )
 
     def test_insert_and_update_allow_column_named_self(self) -> None:
@@ -960,6 +977,371 @@ class TestBIDBMS(unittest.TestCase):
         with self.assertRaises(ValueError):
             selected.delete_all()
 
+    def _seq_state(self, name: str) -> tuple[int, str]:
+        [row] = (
+            self.db.table("_sequences")
+            .where("name", "=", name)
+            .select("last_value", "is_called")
+            .all()
+        )
+        return row["last_value"], row["is_called"]
+
+    def test_create_sequence_next_current_and_set(self) -> None:
+        fresh = self.data_dir.parent / "fresh"
+        BIDBMS(fresh).sequence("item_numbers")
+        self.assertFalse(fresh.exists())
+
+        items = self.db.create_sequence("item_numbers")
+        invoices = self.db.create_sequence("invoices", start=1000)
+        self.assertEqual(
+            self.db.table("_sequences").select("*").all(),
+            [
+                {
+                    "name": "item_numbers",
+                    "last_value": 1,
+                    "is_called": "false",
+                },
+                {
+                    "name": "invoices",
+                    "last_value": 1000,
+                    "is_called": "false",
+                },
+            ],
+        )
+        with self.assertRaisesRegex(
+            ValueError, "Sequence has not been called yet: item_numbers"
+        ):
+            items.current()
+        with self.assertRaisesRegex(
+            ValueError, "Sequence has not been called yet: invoices"
+        ):
+            invoices.current()
+
+        self.assertEqual([items.next(), items.next()], [1, 2])
+        self.assertEqual(items.current(), 2)
+        self.assertEqual(invoices.next(), 1000)
+        self.assertEqual(invoices.current(), 1000)
+        self.assertEqual(self.db.sequence("item_numbers").next(), 3)
+        self.assertEqual(items.current(), 3)
+
+        # set() sets last_value with is_called=true (next() returns value + 1).
+        items.set(50)
+        self.assertEqual(items.current(), 50)
+        self.assertEqual(items.next(), 51)
+        items.set(0)
+        self.assertEqual(items.current(), 0)
+        self.assertEqual(items.next(), 1)
+
+        with self.assertRaises(ValueError):
+            self.db.create_sequence("item_numbers")
+        with self.assertRaises(ValueError):
+            self.db.create_sequence("Bad-Name")
+        for start in ("1", True):
+            with self.subTest(start=start):
+                with self.assertRaises(TypeError):
+                    self.db.create_sequence("other", start=start)  # type: ignore[arg-type]
+        for bad_val in ("5", True):
+            with self.subTest(bad_val=bad_val):
+                with self.assertRaises(TypeError):
+                    items.set(bad_val)  # type: ignore[arg-type]
+        with self.assertRaisesRegex(ValueError, "Unknown sequence: missing"):
+            self.db.sequence("missing").next()
+        with self.assertRaisesRegex(ValueError, "Unknown sequence: missing"):
+            self.db.sequence("missing").current()
+        with self.assertRaisesRegex(ValueError, "Unknown sequence: missing"):
+            self.db.sequence("missing").set(1)
+
+    def test_default_hands_out_next_free_number(self) -> None:
+        items = self.db.create_sequence("item_numbers")
+        self.db.create_table(
+            "books",
+            {"id": int, "title": str},
+            primary_key="id",
+            unique=["title"],
+            defaults={"id": items},
+        )
+        self.assertIn(
+            "books,id,int,nextval(item_numbers)\n",
+            (self.data_dir / "_structure.csv").read_text(),
+        )
+        books = self.db.table("books")
+
+        def ids() -> list[int]:
+            return [row["id"] for row in books.select("id").all()]
+
+        books.insert_many([{"title": f"book {i}"} for i in range(1, 13)])
+        self.assertEqual(ids(), list(range(1, 13)))
+        self.assertEqual(self._seq_state("item_numbers"), (12, "true"))
+        self.assertEqual(items.current(), 12)
+
+        # Delete 5, then add 5 again: a supplied number is checked by the
+        # keys only, and the counter does not move.
+        books.where("id", "=", 5).delete()
+        self.assertEqual(
+            books.insert(id=5, title="book 5 again"),
+            {"id": 5, "title": "book 5 again"},
+        )
+        self.assertEqual(self._seq_state("item_numbers"), (12, "true"))
+        with self.assertRaisesRegex(
+            IntegrityError, "Duplicate primary key: id=5"
+        ):
+            books.insert(id=5, title="taken")
+
+        # A large supplied number does not move the counter either.
+        books.insert(id=1000, title="far")
+        self.assertEqual(self._seq_state("item_numbers"), (12, "true"))
+
+        # set(4) -> next candidate is 5, skipping 5..12 to 13.
+        items.set(4)
+        self.assertEqual(books.insert(title="thirteen")["id"], 13)
+        self.assertEqual(self._seq_state("item_numbers"), (13, "true"))
+
+        # Reaching a supplied number skips past it (999, then 1001).
+        items.set(998)
+        books.insert_many([{"title": "a"}, {"title": "b"}])
+        self.assertEqual(ids()[-2:], [999, 1001])
+        self.assertEqual(self._seq_state("item_numbers"), (1001, "true"))
+
+    def test_static_column_defaults_and_csv_round_trip(self) -> None:
+        items = self.db.create_sequence("item_numbers")
+        self.db.create_table(
+            "books",
+            {
+                "id": int,
+                "title": str,
+                "copy": int,
+                "lent_at": str,
+                "note": str,
+            },
+            primary_key="id",
+            unique=[("title", "copy")],
+            defaults={
+                "id": items,
+                "copy": 1,
+                "lent_at": "",
+                "note": "O'Brien's, shelf",
+            },
+        )
+        structure_text = (self.data_dir / "_structure.csv").read_text()
+        self.assertIn("books,id,int,nextval(item_numbers)\n", structure_text)
+        self.assertIn("books,title,str,\n", structure_text)
+        self.assertIn("books,copy,int,1\n", structure_text)
+        self.assertIn("books,lent_at,str,''\n", structure_text)
+        self.assertIn(
+            'books,note,str,"\'O\'\'Brien\'\'s, shelf\'"\n', structure_text
+        )
+
+        # Read back through a fresh BIDBMS instance to verify CSV parsing.
+        books = BIDBMS(self.data_dir).table("books")
+        first = books.insert(title="Lonesome Dove")
+        self.assertEqual(
+            first,
+            {
+                "id": 1,
+                "title": "Lonesome Dove",
+                "copy": 1,
+                "lent_at": "",
+                "note": "O'Brien's, shelf",
+            },
+        )
+        # Static default participates in unique check (omitting copy -> 1 clashes).
+        with self.assertRaisesRegex(
+            IntegrityError,
+            r"Duplicate unique key: title='Lonesome Dove', copy=1",
+        ):
+            books.insert(title="Lonesome Dove")
+        self.assertEqual(items.current(), 1)
+
+        # Explicit value overrides static default.
+        second = books.insert(
+            title="Lonesome Dove", copy=2, lent_at="2026-12-05", note="ok"
+        )
+        self.assertEqual(second["id"], 2)
+        self.assertEqual(second["copy"], 2)
+        self.assertEqual(second["lent_at"], "2026-12-05")
+        self.assertEqual(second["note"], "ok")
+
+        # Required column (blank default) is still refused when missing.
+        with self.assertRaisesRegex(ValueError, "Missing columns"):
+            books.insert(copy=3)
+
+        # A literal string default looking like nextval(...) stays a string.
+        self.db.create_table(
+            "labels",
+            {"code": str, "tag": str},
+            primary_key="code",
+            defaults={"tag": "nextval(fake)"},
+        )
+        self.assertEqual(
+            BIDBMS(self.data_dir).table("labels").insert(code="L1"),
+            {"code": "L1", "tag": "nextval(fake)"},
+        )
+
+    def test_insert_many_fills_around_supplied_numbers_in_row_order(
+        self,
+    ) -> None:
+        items = self.db.create_sequence("item_numbers")
+        self.db.create_table(
+            "books",
+            {"id": int, "title": str},
+            primary_key="id",
+            unique=["title"],
+            defaults={"id": items},
+        )
+        books = self.db.table("books")
+        self.assertEqual(
+            books.insert_many(
+                [{"title": "a"}, {"id": 2, "title": "b"}, {"title": "c"}]
+            ),
+            3,
+        )
+        self.assertEqual(
+            books.select("*").all(),
+            [
+                {"id": 1, "title": "a"},
+                {"id": 2, "title": "b"},
+                {"id": 3, "title": "c"},
+            ],
+        )
+        self.assertEqual(self._seq_state("item_numbers"), (3, "true"))
+
+    def test_refused_inserts_leave_the_counter(self) -> None:
+        items = self.db.create_sequence("item_numbers")
+        self.db.create_table(
+            "accounts",
+            {"id": int, "email": str, "name": str},
+            primary_key="id",
+            unique=["email"],
+            defaults={"id": items},
+        )
+        accounts = self.db.table("accounts")
+        self.assertEqual(
+            accounts.insert(email="a@example.com", name="Alex")["id"], 1
+        )
+        with self.assertRaises(TypeError):
+            accounts.insert(email="b@example.com", name=123)  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            accounts.insert(email="b@example.com")
+        with self.assertRaises(IntegrityError):
+            accounts.insert(email="a@example.com", name="Dup")
+        with self.assertRaises(IntegrityError):
+            accounts.insert_many(
+                [
+                    {"email": "b@example.com", "name": "Bea"},
+                    {"email": "a@example.com", "name": "Dup"},
+                ]
+            )
+        self.assertEqual(self._seq_state("item_numbers"), (1, "true"))
+        self.assertEqual(
+            accounts.insert(email="b@example.com", name="Bea")["id"], 2
+        )
+
+    def test_one_sequence_can_fill_columns_in_two_tables(self) -> None:
+        tickets = self.db.create_sequence("ticket_numbers")
+        for table in ("repairs", "returns"):
+            self.db.create_table(
+                table,
+                {"ticket": int, "note": str},
+                primary_key="ticket",
+                unique=["note"],
+                defaults={"ticket": tickets},
+            )
+        repairs = self.db.table("repairs")
+        returns = self.db.table("returns")
+        self.assertEqual(repairs.insert(note="spine")["ticket"], 1)
+        self.assertEqual(returns.insert(note="late")["ticket"], 2)
+        self.assertEqual(repairs.insert(note="cover")["ticket"], 3)
+
+    def test_column_with_a_sequence_default_can_be_updated(self) -> None:
+        numbers = self.db.create_sequence("ticket_numbers")
+        self.db.create_table(
+            "tickets",
+            {"code": str, "ticket_no": int},
+            primary_key="code",
+            defaults={"ticket_no": numbers},
+        )
+        tickets = self.db.table("tickets")
+        self.assertEqual(
+            tickets.insert(code="T-A"), {"code": "T-A", "ticket_no": 1}
+        )
+        self.assertEqual(
+            tickets.where("code", "=", "T-A").update(ticket_no=2), 1
+        )
+        # 2 is now taken in the column, so the default skips it.
+        self.assertEqual(tickets.insert(code="T-B")["ticket_no"], 3)
+
+    def test_sequence_default_requires_unique_on_other_columns(self) -> None:
+        ids = self.db.create_sequence("ids")
+        # Data is king: a primary key filled from a sequence always needs a
+        # unique rule on other columns.
+        for unique in (None, ["id"], [("id", "title")]):
+            with self.subTest(unique=unique):
+                with self.assertRaisesRegex(
+                    ValueError, "columns other than id"
+                ):
+                    self.db.create_table(
+                        "books",
+                        {"id": int, "title": str},
+                        primary_key="id",
+                        unique=unique,
+                        defaults={"id": ids},
+                    )
+        bad_defaults = [
+            ({"id": "ids"}, TypeError),
+            ({"id": True}, TypeError),
+            ({"kind": 123}, TypeError),
+            ({"kind": ids}, TypeError),
+            ([("id", ids)], TypeError),
+            ({"missing": ids}, ValueError),
+            ({"id": self.db.sequence("missing")}, ValueError),
+        ]
+        for defaults, error in bad_defaults:
+            with self.subTest(defaults=defaults):
+                with self.assertRaises(error):
+                    self.db.create_table(
+                        "events",
+                        {"id": int, "kind": str},
+                        primary_key="id",
+                        unique=["kind"],
+                        defaults=defaults,  # type: ignore[arg-type]
+                    )
+        self.assertFalse((self.data_dir / "events.csv").exists())
+
+    def test_counter_is_written_before_append_so_crash_leaves_gap(
+        self,
+    ) -> None:
+        ids = self.db.create_sequence("order_ids")
+        self.db.create_table(
+            "orders",
+            {"id": int, "item": str},
+            primary_key="id",
+            unique=["item"],
+            defaults={"id": ids},
+        )
+        orders = self.db.table("orders")
+        self.assertEqual(orders.insert(item="first")["id"], 1)
+
+        real_open = open
+
+        def fail_on_orders_append(file, mode="r", *args, **kwargs):
+            if Path(file).name == "orders.csv" and mode == "a":
+                raise OSError("Simulated crash after updating _sequences.csv")
+            return real_open(file, mode, *args, **kwargs)
+
+        with mock.patch("builtins.open", side_effect=fail_on_orders_append):
+            with self.assertRaises(OSError):
+                orders.insert(item="crashed")
+
+        # The counter already moved to 2 (called), leaving a gap at 2.
+        self.assertEqual(self._seq_state("order_ids"), (2, "true"))
+        self.assertEqual(ids.current(), 2)
+        self.assertEqual(
+            orders.insert(item="after_crash"), {"id": 3, "item": "after_crash"}
+        )
+        self.assertEqual(
+            orders.select("*").all(),
+            [{"id": 1, "item": "first"}, {"id": 3, "item": "after_crash"}],
+        )
 
 if __name__ == "__main__":
     unittest.main()
