@@ -9,8 +9,10 @@ db.create_table(
         "title": str,
         "author": str,
         "year": int,
+        "copy": int,
         "lent_at": str,
     },
+    primary_key=("title", "author", "copy"),
 )
 books = db.table("books")
 with open("books.csv", newline="", encoding="utf-8") as f:
@@ -19,5 +21,6 @@ with open("books.csv", newline="", encoding="utf-8") as f:
             title=row["title"],
             author=row["author"],
             year=int(row["year"]),
+            copy=int(row["copy"]),
             lent_at=row["lent_at"],
         )

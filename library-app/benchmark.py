@@ -1,4 +1,4 @@
-"""Measure updating and deleting 1 row in a 1,000,000-row CSV table."""
+"""Measure uniqueness checks, updates, and deletes on a 1,000,000-row CSV table."""
 
 from __future__ import annotations
 
@@ -8,13 +8,14 @@ import tempfile
 import time
 from pathlib import Path
 
-from bidbms import BIDBMS
+from bidbms import BIDBMS, IntegrityError
 
 ROW_COUNT = 1_000_000
-UPDATE_TARGET = "Lonesome Dove #499995"
+BATCH_SIZE = 10_000
+UPDATE_TARGET = "Lonesome Dove #499993"
 DELETE_TARGETS = (
-    "Lonesome Dove #499995",
-    "Lonesome Dove #500006",
+    "Lonesome Dove #499993",
+    "Lonesome Dove #500005",
     "Lonesome Dove #500017",
 )
 RUNS = 3
@@ -29,13 +30,21 @@ def main() -> None:
         db = BIDBMS(tmp)
         db.create_table(
             "books",
-            {"title": str, "author": str, "year": int, "lent_at": str},
+            {
+                "title": str,
+                "author": str,
+                "year": int,
+                "copy": int,
+                "lent_at": str,
+            },
+            primary_key=("title", "author", "copy"),
         )
         rows = (
             {
                 "title": f"{seed[i % len(seed)]['title']} #{i + 1}",
                 "author": seed[i % len(seed)]["author"],
                 "year": int(seed[i % len(seed)]["year"]),
+                "copy": 1,
                 "lent_at": seed[i % len(seed)]["lent_at"],
             }
             for i in range(ROW_COUNT)
@@ -53,6 +62,66 @@ def main() -> None:
             f"{size_before / 1_000_000:.2f} MB)"
         )
 
+        insert_times: list[float] = []
+        for run in range(RUNS):
+            t0 = time.perf_counter()
+            db.table("books").insert(
+                title=f"Benchmark Book #{ROW_COUNT + run + 1}",
+                author="Benchmark Author",
+                year=2026,
+                copy=1,
+                lent_at="",
+            )
+            insert_times.append(time.perf_counter() - t0)
+        median_insert = sorted(insert_times)[RUNS // 2]
+        print(
+            f"Insert 1 row (full-table uniqueness scan): "
+            f"runs={[round(t, 3) for t in insert_times]} s, "
+            f"median={median_insert:.3f} s"
+        )
+
+        dup_times: list[float] = []
+        for _ in range(RUNS):
+            t0 = time.perf_counter()
+            try:
+                db.table("books").insert(
+                    title=UPDATE_TARGET,
+                    author="Larry McMurtry",
+                    year=1985,
+                    copy=1,
+                    lent_at="",
+                )
+            except IntegrityError:
+                dup_times.append(time.perf_counter() - t0)
+            else:
+                raise AssertionError("Expected duplicate primary key failure")
+        median_dup = sorted(dup_times)[RUNS // 2]
+        print(
+            f"Reject 1 duplicate insert (clash at mid-table): "
+            f"runs={[round(t, 3) for t in dup_times]} s, "
+            f"median={median_dup:.3f} s"
+        )
+
+        batch_rows = [
+            {
+                "title": f"Batch Book #{i + 1}",
+                "author": "Batch Author",
+                "year": 2026,
+                "copy": 1,
+                "lent_at": "",
+            }
+            for i in range(BATCH_SIZE)
+        ]
+        t0 = time.perf_counter()
+        batch_inserted = db.table("books").insert_many(batch_rows)
+        batch_s = time.perf_counter() - t0
+        assert batch_inserted == BATCH_SIZE
+        print(
+            f"insert_many {BATCH_SIZE:,} rows into 1M-row table "
+            f"(1 scan against batch set): {batch_s:.3f} s"
+        )
+
+        size_before_update = csv_path.stat().st_size
         update_times: list[float] = []
         for run in range(RUNS):
             new_date = "2026-12-05" if run % 2 == 0 else ""
@@ -60,6 +129,8 @@ def main() -> None:
             changed = (
                 db.table("books")
                 .where("title", "=", UPDATE_TARGET)
+                .where("author", "=", "Larry McMurtry")
+                .where("copy", "=", 1)
                 .update(lent_at=new_date)
             )
             update_times.append(time.perf_counter() - t0)
@@ -68,29 +139,28 @@ def main() -> None:
         size_after_update = csv_path.stat().st_size
         median_update = sorted(update_times)[RUNS // 2]
         print(
-            f"Update 1 row ({size_after_update - size_before:+d} bytes, "
+            f"Update 1 row ({size_after_update - size_before_update:+d} bytes, "
             f"rewrote {size_after_update:,} bytes): "
             f"runs={[round(t, 3) for t in update_times]} s, "
             f"median={median_update:.3f} s"
         )
 
         delete_times: list[float] = []
-        size_after_first_delete = 0
-        for idx, target in enumerate(DELETE_TARGETS):
+        for target in DELETE_TARGETS:
             t0 = time.perf_counter()
             deleted = (
-                db.table("books").where("title", "=", target).delete()
+                db.table("books")
+                .where("title", "=", target)
+                .where("author", "=", "Larry McMurtry")
+                .where("copy", "=", 1)
+                .delete()
             )
             delete_times.append(time.perf_counter() - t0)
             assert deleted == 1
-            if idx == 0:
-                size_after_first_delete = csv_path.stat().st_size
 
         median_delete = sorted(delete_times)[len(delete_times) // 2]
         print(
-            f"Delete 1 row "
-            f"({size_after_first_delete - size_after_update:+d} bytes, "
-            f"rewrote {size_after_first_delete:,} bytes): "
+            f"Delete 1 row: "
             f"runs={[round(t, 3) for t in delete_times]} s, "
             f"median={median_delete:.3f} s"
         )

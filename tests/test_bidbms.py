@@ -7,7 +7,7 @@ import unittest
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 
-from bidbms import BIDBMS
+from bidbms import BIDBMS, IntegrityError
 
 
 class TestBIDBMS(unittest.TestCase):
@@ -15,7 +15,11 @@ class TestBIDBMS(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.data_dir = Path(self._tmp.name) / "db"
         self.db = BIDBMS(self.data_dir)
-        self.db.create_table("items", {"name": str, "qty": int})
+        self.db.create_table(
+            "items",
+            {"sku": str, "name": str, "qty": int},
+            primary_key="sku",
+        )
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
@@ -41,9 +45,11 @@ class TestBIDBMS(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             pending.all()
         with self.assertRaises(ValueError):
-            db.create_table("BadName", {"name": str})
+            db.create_table("BadName", {"name": str}, primary_key="name")
+        with self.assertRaises(TypeError):
+            db.create_table("items", {"name": str})  # type: ignore[call-arg]
         self.assertFalse(fresh.exists())
-        BIDBMS(fresh).create_table("items", {"name": str})
+        BIDBMS(fresh).create_table("items", {"name": str}, primary_key="name")
         self.assertEqual(pending.all(), [])
 
     def test_insert_and_query_see_tables_made_by_another_instance(
@@ -52,7 +58,7 @@ class TestBIDBMS(unittest.TestCase):
         reader = BIDBMS(self.data_dir)
         self.assertEqual(reader.table("items").select("*").all(), [])
         writer = BIDBMS(self.data_dir)
-        writer.create_table("tags", {"label": str})
+        writer.create_table("tags", {"label": str}, primary_key="label")
         row = reader.table("tags").insert(label="urgent")
         self.assertEqual(reader.table("tags").select("*").all(), [row])
 
@@ -61,132 +67,499 @@ class TestBIDBMS(unittest.TestCase):
         self.assertEqual(db.table("items").select("*").all(), [])
         fresh = str(Path(self._tmp.name) / "str_db")
         str_db = BIDBMS(fresh)
-        str_db.create_table("notes", {"body": str})
+        str_db.create_table("notes", {"body": str}, primary_key="body")
         row = str_db.table("notes").insert(body="hello")
         self.assertEqual(str_db.table("notes").select("*").all(), [row])
 
-    def test_create_table_writes_the_structure_and_header(self) -> None:
+    def test_create_table_writes_structure_keys_and_header(self) -> None:
         self.assertEqual(
             (self.data_dir / "_structure.csv").read_text(),
-            "table,column,type\nitems,name,str\nitems,qty,int\n",
+            "table,column,type\n"
+            "items,sku,str\n"
+            "items,name,str\n"
+            "items,qty,int\n",
         )
         self.assertEqual(
-            (self.data_dir / "items.csv").read_text(), "name,qty\n"
+            (self.data_dir / "_keys.csv").read_text(),
+            "table,constraint,kind,position,column\n"
+            "items,1,primary,1,sku\n",
         )
-        self.assertEqual(BIDBMS(self.data_dir).table("items").select("*").all(), [])
+        self.assertEqual(
+            (self.data_dir / "items.csv").read_text(), "sku,name,qty\n"
+        )
+        self.assertEqual(
+            BIDBMS(self.data_dir).table("items").select("*").all(), []
+        )
 
-    def test_create_table_allows_a_user_table_named_structure(
+    def test_create_table_allows_user_tables_named_structure_and_keys(
         self,
     ) -> None:
-        self.db.create_table("structure", {"label": str})
+        self.db.create_table(
+            "structure", {"label": str}, primary_key="label"
+        )
+        self.db.create_table("keys", {"code": str}, primary_key="code")
         row = self.db.table("structure").insert(label="brick")
         self.assertEqual(self.db.table("structure").select("*").all(), [row])
         self.assertEqual(
             self.db.table("_structure")
             .where("table", "=", "structure")
-            .select("*").all(),
-            [{"table": "structure", "column": "label", "type": "str"}],
+            .select("*")
+            .all(),
+            [
+                {"table": "structure", "column": "label", "type": "str"}
+            ],
         )
 
     def test_create_table_sees_tables_made_by_another_instance(
         self,
     ) -> None:
         other = BIDBMS(self.data_dir)
-        other.create_table("tags", {"label": str})
+        other.create_table("tags", {"label": str}, primary_key="label")
         with self.assertRaises(ValueError):
-            self.db.create_table("tags", {"name": str})
+            self.db.create_table("tags", {"name": str}, primary_key="name")
         self.assertEqual(
             BIDBMS(self.data_dir).table("tags").select("*").all(), []
         )
 
-    def test_create_table_rejects_bad_tables(self) -> None:
+    def test_create_table_rejects_bad_tables_and_keys(self) -> None:
         bad = [
-            ("items", {"name": str}),
-            ("flags", {"active": bool}),
-            ("scores", {"score": float}),
-            ("_items", {"name": str}),
-            ("_structure", {"name": str}),
-            ("../outside", {"name": str}),
-            ("Items2", {"name": str}),
-            ("empty", {}),
-            ("notes", {"bad-name": str}),
-            ("from", {"name": str}),
-            ("class", {"name": str}),
-            ("notes", {"from": str}),
-            ("notes", {"return": str}),
+            ("items", {"name": str}, "name"),
+            ("flags", {"active": bool}, "active"),
+            ("scores", {"score": float}, "score"),
+            ("_items", {"name": str}, "name"),
+            ("_structure", {"name": str}, "name"),
+            ("_keys", {"name": str}, "name"),
+            ("../outside", {"name": str}, "name"),
+            ("Items2", {"name": str}, "name"),
+            ("empty", {}, "name"),
+            ("notes", {"bad-name": str}, "bad-name"),
+            ("from", {"name": str}, "name"),
+            ("class", {"name": str}, "name"),
+            ("notes", {"from": str}, "from"),
+            ("notes", {"return": str}, "return"),
+            ("notes", {"name": str}, ()),
+            ("notes", {"name": str}, "missing"),
+            ("notes", {"a": str, "b": str}, ("a", "a")),
         ]
-        for table, columns in bad:
-            with self.subTest(table=table, columns=columns):
+        for table, columns, pk in bad:
+            with self.subTest(table=table, columns=columns, pk=pk):
                 with self.assertRaises(ValueError):
-                    self.db.create_table(table, columns)
+                    self.db.create_table(table, columns, primary_key=pk)
+
+        with self.assertRaises(TypeError):
+            self.db.create_table("notes", {"a": str})  # type: ignore[call-arg]
+        with self.assertRaises(TypeError):
+            self.db.create_table(
+                "notes",
+                {"a": str},
+                primary_key=None,  # type: ignore[arg-type]
+            )
+        with self.assertRaises(TypeError):
+            self.db.create_table(
+                "notes",
+                {"a": str},
+                primary_key=["a"],  # type: ignore[arg-type]
+            )
+        with self.assertRaises(TypeError):
+            self.db.create_table(
+                "notes",
+                {"a": str},
+                primary_key=(123,),  # type: ignore[arg-type]
+            )
         self.assertFalse((self.data_dir.parent / "outside.csv").exists())
         self.assertEqual(
-            (self.data_dir / "_structure.csv").read_text().count("\n"), 3
+            (self.data_dir / "_structure.csv").read_text().count("\n"), 4
         )
 
-    def test_table_can_read_structure_but_refuses_writes(self) -> None:
+    def test_create_table_rejects_bad_unique_constraints(self) -> None:
+        with self.assertRaises(TypeError):
+            self.db.create_table(
+                "users",
+                {"id": int, "email": str},
+                primary_key="id",
+                unique="email",  # type: ignore[arg-type]
+            )
+        with self.assertRaises(TypeError):
+            self.db.create_table(
+                "users",
+                {"id": int, "a": str, "b": str},
+                primary_key="id",
+                unique=("a", "b"),  # type: ignore[arg-type]
+            )
+        bad_unique = [
+            ["missing"],
+            [()],
+            [("a", "a")],
+        ]
+        for unique in bad_unique:
+            with self.subTest(unique=unique):
+                with self.assertRaises(ValueError):
+                    self.db.create_table(
+                        "users",
+                        {"id": int, "email": str, "a": str, "b": str},
+                        primary_key="id",
+                        unique=unique,
+                    )
+
+    def test_system_tables_are_readable_and_refuse_writes(self) -> None:
+        self.db.create_table(
+            "users",
+            {"id": int, "email": str, "handle": str},
+            primary_key="id",
+            unique=["email", ("email", "handle")],
+        )
         rows = (
             self.db.table("_structure")
             .where("table", "=", "items")
-            .select("*").all()
+            .select("*")
+            .all()
         )
         self.assertEqual(
             rows,
             [
+                {"table": "items", "column": "sku", "type": "str"},
                 {"table": "items", "column": "name", "type": "str"},
                 {"table": "items", "column": "qty", "type": "int"},
             ],
         )
-        with self.assertRaises(ValueError):
-            self.db.table("_structure").insert(
-                table="tags", column="label", type="str"
-            )
-        with self.assertRaises(ValueError):
-            self.db.table("_structure").insert_many(
-                [{"table": "tags", "column": "label", "type": "str"}]
-            )
-        with self.assertRaises(ValueError):
-            self.db.table("_structure").where("table", "=", "items").update(
-                type="int"
-            )
-        with self.assertRaises(ValueError):
-            self.db.table("_structure").update_all(type="int")
-        with self.assertRaises(ValueError):
-            self.db.table("_structure").where("table", "=", "items").delete()
-        with self.assertRaises(ValueError):
-            self.db.table("_structure").delete_all()
-        self.assertEqual(
-            (self.data_dir / "_structure.csv").read_text().count("\n"), 3
+        key_rows = (
+            self.db.table("_keys")
+            .where("table", "=", "users")
+            .select("constraint", "kind", "position", "column")
+            .all()
         )
+        self.assertEqual(
+            key_rows,
+            [
+                {"constraint": 1, "kind": "primary", "position": 1, "column": "id"},
+                {"constraint": 2, "kind": "unique", "position": 1, "column": "email"},
+                {"constraint": 3, "kind": "unique", "position": 1, "column": "email"},
+                {"constraint": 3, "kind": "unique", "position": 2, "column": "handle"},
+            ],
+        )
+
+        for sys_table in ("_structure", "_keys"):
+            with self.subTest(sys_table=sys_table):
+                t = self.db.table(sys_table)
+                with self.assertRaises(ValueError):
+                    t.insert(table="x")
+                with self.assertRaises(ValueError):
+                    t.insert_many([{"table": "x"}])
+                with self.assertRaises(ValueError):
+                    t.where("table", "=", "items").update(table="y")
+                with self.assertRaises(ValueError):
+                    t.update_all(table="y")
+                with self.assertRaises(ValueError):
+                    t.where("table", "=", "items").delete()
+                with self.assertRaises(ValueError):
+                    t.delete_all()
 
     def test_create_table_refuses_an_existing_file(self) -> None:
         (self.data_dir / "tags.csv").write_text("label\nkept\n")
         with self.assertRaises(FileExistsError):
-            self.db.create_table("tags", {"label": str})
+            self.db.create_table("tags", {"label": str}, primary_key="label")
         self.assertEqual(
             (self.data_dir / "tags.csv").read_text(), "label\nkept\n"
         )
         with self.assertRaises(ValueError):
             self.db.table("tags").select("*").all()
 
+    def test_key_column_order_comes_from_position_not_row_order(
+        self,
+    ) -> None:
+        self.db.create_table(
+            "seats",
+            {"seat": int, "row": str, "show": str},
+            primary_key=("show", "row", "seat"),
+        )
+        keys = self.data_dir / "_keys.csv"
+        seat_rows = [
+            line for line in keys.read_text().splitlines()
+            if line.startswith("seats,")
+        ]
+        self.assertEqual(
+            seat_rows,
+            [
+                "seats,1,primary,1,show",
+                "seats,1,primary,2,row",
+                "seats,1,primary,3,seat",
+            ],
+        )
+        # Rows in a CSV have no order that means anything; position does.
+        other = [
+            line for line in keys.read_text().splitlines()
+            if not line.startswith("seats,")
+        ]
+        keys.write_text("\n".join([*other, *reversed(seat_rows)]) + "\n")
+        seats = self.db.table("seats")
+        seats.insert(seat=1, row="A", show="matinee")
+        with self.assertRaisesRegex(
+            IntegrityError,
+            r"Duplicate primary key: show='matinee', row='A', seat=1",
+        ):
+            seats.insert(seat=1, row="A", show="matinee")
+
     def test_insert_appends_and_where_filters(self) -> None:
         items = self.db.table("items")
-        bolt = items.insert(name="bolt", qty=10)
-        nut = items.insert(name="nut", qty=25)
-        self.assertEqual(bolt, {"name": "bolt", "qty": 10})
+        bolt = items.insert(sku="B1", name="bolt", qty=10)
+        nut = items.insert(sku="N1", name="nut", qty=25)
+        self.assertEqual(bolt, {"sku": "B1", "name": "bolt", "qty": 10})
         self.assertEqual(
             (self.data_dir / "items.csv").read_text(),
-            "name,qty\nbolt,10\nnut,25\n",
+            "sku,name,qty\nB1,bolt,10\nN1,nut,25\n",
         )
         self.assertEqual(items.select("*").all(), [bolt, nut])
         self.assertEqual(items.where("qty", "=", 25).select("*").all(), [nut])
         self.assertEqual(
-            items.where("name", "=", "bolt").where("qty", "=", 25).select("*").all(),
+            items.where("name", "=", "bolt")
+            .where("qty", "=", 25)
+            .select("*")
+            .all(),
             [],
         )
 
+    def test_primary_key_enforced_single_and_composite(self) -> None:
+        items = self.db.table("items")
+        items.insert(sku="B1", name="bolt", qty=10)
+        with self.assertRaisesRegex(
+            IntegrityError, r"Duplicate primary key: sku='B1'"
+        ):
+            items.insert(sku="B1", name="other", qty=1)
+        # IntegrityError is also a ValueError subclass.
+        self.assertTrue(issubclass(IntegrityError, ValueError))
+
+        self.db.create_table(
+            "flights",
+            {
+                "airline": str,
+                "flight_no": int,
+                "date": str,
+                "gate": str,
+            },
+            primary_key=("airline", "flight_no", "date"),
+        )
+        self.assertEqual(
+            self.db.table("_keys")
+            .where("table", "=", "flights")
+            .select("kind", "position", "column")
+            .all(),
+            [
+                {"kind": "primary", "position": 1, "column": "airline"},
+                {"kind": "primary", "position": 2, "column": "flight_no"},
+                {"kind": "primary", "position": 3, "column": "date"},
+            ],
+        )
+        flights = self.db.table("flights")
+        flights.insert(
+            airline="UA", flight_no=1234, date="2026-12-12", gate="B4"
+        )
+        # Same airline + flight_no on a different day is distinct.
+        flights.insert(
+            airline="UA", flight_no=1234, date="2026-12-13", gate="B5"
+        )
+        # Exact composite repeat is rejected.
+        with self.assertRaisesRegex(
+            IntegrityError,
+            r"Duplicate primary key: airline='UA', flight_no=1234, date='2026-12-12'",
+        ):
+            flights.insert(
+                airline="UA", flight_no=1234, date="2026-12-12", gate="C1"
+            )
+        self.assertEqual(len(flights.select("*").all()), 2)
+
+    def test_unique_constraints_single_composite_and_overlapping(self) -> None:
+        self.db.create_table(
+            "users",
+            {
+                "id": int,
+                "email": str,
+                "org": str,
+                "handle": str,
+                "badge": int,
+            },
+            primary_key="id",
+            unique=["email", ("org", "handle"), ("org", "badge")],
+        )
+        users = self.db.table("users")
+        users.insert(
+            id=1, email="a@example.com", org="acme", handle="alex", badge=10
+        )
+        # Same handle in a different org is fine.
+        users.insert(
+            id=2, email="b@example.com", org="beta", handle="alex", badge=10
+        )
+        # Duplicate single-column unique.
+        with self.assertRaisesRegex(
+            IntegrityError, r"Duplicate unique key: email='a@example\.com'"
+        ):
+            users.insert(
+                id=3,
+                email="a@example.com",
+                org="acme",
+                handle="sam",
+                badge=11,
+            )
+        # Duplicate first composite unique.
+        with self.assertRaisesRegex(
+            IntegrityError,
+            r"Duplicate unique key: org='acme', handle='alex'",
+        ):
+            users.insert(
+                id=3,
+                email="c@example.com",
+                org="acme",
+                handle="alex",
+                badge=12,
+            )
+        # Duplicate second (overlapping on org) composite unique.
+        with self.assertRaisesRegex(
+            IntegrityError, r"Duplicate unique key: org='acme', badge=10"
+        ):
+            users.insert(
+                id=3,
+                email="c@example.com",
+                org="acme",
+                handle="sam",
+                badge=10,
+            )
+        self.assertEqual(len(users.select("*").all()), 2)
+
+    def test_insert_many_rejects_intra_batch_and_existing_duplicates(
+        self,
+    ) -> None:
+        self.db.create_table(
+            "accounts",
+            {"id": int, "email": str},
+            primary_key="id",
+            unique=["email"],
+        )
+        accounts = self.db.table("accounts")
+        accounts.insert(id=1, email="a@example.com")
+
+        # Duplicate PK inside batch writes nothing.
+        with self.assertRaisesRegex(
+            IntegrityError, r"Duplicate primary key: id=2"
+        ):
+            accounts.insert_many(
+                [
+                    {"id": 2, "email": "b@example.com"},
+                    {"id": 2, "email": "c@example.com"},
+                ]
+            )
+        # Duplicate unique inside batch writes nothing.
+        with self.assertRaisesRegex(
+            IntegrityError, r"Duplicate unique key: email='b@example\.com'"
+        ):
+            accounts.insert_many(
+                [
+                    {"id": 2, "email": "b@example.com"},
+                    {"id": 3, "email": "b@example.com"},
+                ]
+            )
+        # Duplicate against existing row writes nothing.
+        with self.assertRaisesRegex(
+            IntegrityError, r"Duplicate primary key: id=1"
+        ):
+            accounts.insert_many(
+                [
+                    {"id": 2, "email": "b@example.com"},
+                    {"id": 1, "email": "c@example.com"},
+                ]
+            )
+        with self.assertRaisesRegex(
+            IntegrityError, r"Duplicate unique key: email='a@example\.com'"
+        ):
+            accounts.insert_many(
+                [
+                    {"id": 2, "email": "b@example.com"},
+                    {"id": 3, "email": "a@example.com"},
+                ]
+            )
+        self.assertEqual(
+            accounts.select("*").all(), [{"id": 1, "email": "a@example.com"}]
+        )
+
+    def test_update_enforces_primary_key_and_unique_constraints(
+        self,
+    ) -> None:
+        self.db.create_table(
+            "accounts",
+            {"id": int, "org": str, "email": str, "code": int},
+            primary_key="id",
+            unique=["email", ("org", "code")],
+        )
+        accounts = self.db.table("accounts")
+        accounts.insert(id=1, org="acme", email="a@example.com", code=10)
+        accounts.insert(id=2, org="acme", email="b@example.com", code=20)
+        before = (self.data_dir / "accounts.csv").read_text()
+
+        # Updating a primary key to collide with another row fails.
+        with self.assertRaisesRegex(
+            IntegrityError, r"Duplicate primary key: id=2"
+        ):
+            accounts.where("id", "=", 1).update(id=2)
+
+        # Updating two rows to the same primary key fails.
+        with self.assertRaisesRegex(
+            IntegrityError, r"Duplicate primary key: id=99"
+        ):
+            accounts.update_all(id=99)
+
+        # Updating a row to another row's unique value fails.
+        with self.assertRaisesRegex(
+            IntegrityError, r"Duplicate unique key: email='b@example\.com'"
+        ):
+            accounts.where("id", "=", 1).update(email="b@example.com")
+
+        # Updating two rows to the same unique value fails.
+        with self.assertRaisesRegex(
+            IntegrityError, r"Duplicate unique key: email='same@example\.com'"
+        ):
+            accounts.update_all(email="same@example.com")
+
+        # Updating a composite unique to collide fails.
+        with self.assertRaisesRegex(
+            IntegrityError, r"Duplicate unique key: org='acme', code=20"
+        ):
+            accounts.where("id", "=", 1).update(code=20)
+
+        # File is byte-identical and no temp files remain after refused updates.
+        self.assertEqual((self.data_dir / "accounts.csv").read_text(), before)
+        self.assertEqual(
+            sorted(p.name for p in self.data_dir.iterdir()),
+            ["_keys.csv", "_structure.csv", "accounts.csv", "items.csv"],
+        )
+
+        # Updating a primary key to an unused value succeeds (e.g. fixing a typo).
+        self.assertEqual(accounts.where("id", "=", 1).update(id=10), 1)
+        self.assertEqual(
+            accounts.where("id", "=", 10).select("id", "email").all(),
+            [{"id": 10, "email": "a@example.com"}],
+        )
+        # Updating a row to its own existing key/unique value succeeds.
+        self.assertEqual(
+            accounts.where("id", "=", 10).update(id=10, email="a@example.com"),
+            1,
+        )
+        # Updating 0 matching rows succeeds even if the value exists elsewhere.
+        self.assertEqual(
+            accounts.where("id", "=", 999).update(id=2, email="b@example.com"),
+            0,
+        )
+        # Multi-row update on part of a composite unique that stays distinct succeeds.
+        self.assertEqual(accounts.update_all(org="beta"), 2)
+        self.assertEqual(
+            accounts.select("id", "org", "code").all(),
+            [
+                {"id": 10, "org": "beta", "code": 10},
+                {"id": 2, "org": "beta", "code": 20},
+            ],
+        )
+
     def test_empty_string_round_trips_as_trailing_comma(self) -> None:
-        self.db.create_table("notes", {"title": str, "tag": str})
+        self.db.create_table(
+            "notes", {"title": str, "tag": str}, primary_key="title"
+        )
         notes = self.db.table("notes")
         row = notes.insert(title="first", tag="")
         self.assertEqual(
@@ -197,10 +570,10 @@ class TestBIDBMS(unittest.TestCase):
 
     def test_insert_rejects_bad_rows_without_writing(self) -> None:
         bad = [
-            ({"name": "nut"}, ValueError),
-            ({"name": "nut", "qty": 5, "bogus": 1}, ValueError),
-            ({"name": "nut", "qty": "five"}, TypeError),
-            ({"name": "nut", "qty": True}, TypeError),
+            ({"sku": "N1", "name": "nut"}, ValueError),
+            ({"sku": "N1", "name": "nut", "qty": 5, "bogus": 1}, ValueError),
+            ({"sku": "N1", "name": "nut", "qty": "five"}, TypeError),
+            ({"sku": "N1", "name": "nut", "qty": True}, TypeError),
         ]
         for values, error in bad:
             with self.subTest(values=values):
@@ -208,17 +581,17 @@ class TestBIDBMS(unittest.TestCase):
                     self.db.table("items").insert(**values)
         with self.assertRaises(ValueError):
             self.db.table("items").where("name", "=", "bolt").insert(
-                name="bolt", qty=1
+                sku="B1", name="bolt", qty=1
             )
         self.assertEqual(
-            (self.data_dir / "items.csv").read_text(), "name,qty\n"
+            (self.data_dir / "items.csv").read_text(), "sku,name,qty\n"
         )
 
     def test_query_refuses_a_header_that_differs_from_structure(
         self,
     ) -> None:
         (self.data_dir / "items.csv").write_text(
-            "qty,name\n10,bolt\n", encoding="utf-8"
+            "qty,name,sku\n10,bolt,B1\n", encoding="utf-8"
         )
         with self.assertRaises(ValueError):
             self.db.table("items").where("name", "=", "bolt").select("*").all()
@@ -227,11 +600,10 @@ class TestBIDBMS(unittest.TestCase):
         self,
     ) -> None:
         items = self.db.table("items")
-        items.insert(name="bolt", qty=10)
-        items.insert(name="bolt", qty=20)
-        items.insert(name="nut", qty=10)
+        items.insert(sku="B1", name="bolt", qty=10)
+        items.insert(sku="B2", name="bolt", qty=20)
+        items.insert(sku="N1", name="nut", qty=10)
 
-        # Building invalid queries succeeds without reading disk; terminals validate.
         missing = self.db.table("missing").select("*")
         bad_col = items.where("bogus", "=", "x")
         bad_gt = items.where("qty", ">", 5)
@@ -265,7 +637,10 @@ class TestBIDBMS(unittest.TestCase):
         ten_bolts = bolts.where("qty", "=", 10)
         self.assertEqual(len(items.select("*").all()), 3)
         self.assertEqual(len(bolts.select("*").all()), 2)
-        self.assertEqual(ten_bolts.select("*").all(), [{"name": "bolt", "qty": 10}])
+        self.assertEqual(
+            ten_bolts.select("*").all(),
+            [{"sku": "B1", "name": "bolt", "qty": 10}],
+        )
         with self.assertRaises(FrozenInstanceError):
             bolts._filters = ()  # type: ignore[misc]
         self.assertEqual(
@@ -277,9 +652,9 @@ class TestBIDBMS(unittest.TestCase):
         self,
     ) -> None:
         items = self.db.table("items")
-        items.insert(name="bolt", qty=10)
-        items.insert(name="nut", qty=25)
-        items.insert(name="bolt", qty=5)
+        items.insert(sku="B1", name="bolt", qty=10)
+        items.insert(sku="N1", name="nut", qty=25)
+        items.insert(sku="B2", name="bolt", qty=5)
         mode_before = (self.data_dir / "items.csv").stat().st_mode
 
         updated = (
@@ -291,22 +666,19 @@ class TestBIDBMS(unittest.TestCase):
         )
         self.assertEqual(
             (self.data_dir / "items.csv").read_text(),
-            "name,qty\nhex bolt,99\nnut,25\nhex bolt,99\n",
+            "sku,name,qty\nB1,hex bolt,99\nN1,nut,25\nB2,hex bolt,99\n",
         )
-        # Updating a matching row to its same value still counts as matched.
         self.assertEqual(items.where("name", "=", "nut").update(qty=25), 1)
-        # No matching rows returns 0 and leaves the file intact.
         self.assertEqual(items.where("name", "=", "washer").update(qty=1), 0)
-        # No leftover temporary files in data_dir.
         self.assertEqual(
             sorted(p.name for p in self.data_dir.iterdir()),
-            ["_structure.csv", "items.csv"],
+            ["_keys.csv", "_structure.csv", "items.csv"],
         )
 
     def test_update_all_and_delete_all_enforce_filter_rules(self) -> None:
         items = self.db.table("items")
-        items.insert(name="bolt", qty=10)
-        items.insert(name="nut", qty=25)
+        items.insert(sku="B1", name="bolt", qty=10)
+        items.insert(sku="N1", name="nut", qty=25)
 
         with self.assertRaises(ValueError):
             items.update(qty=0)
@@ -324,32 +696,35 @@ class TestBIDBMS(unittest.TestCase):
         self.assertEqual(items.update_all(qty=0), 2)
         self.assertEqual(
             items.select("*").all(),
-            [{"name": "bolt", "qty": 0}, {"name": "nut", "qty": 0}],
+            [
+                {"sku": "B1", "name": "bolt", "qty": 0},
+                {"sku": "N1", "name": "nut", "qty": 0},
+            ],
         )
         self.assertEqual(items.delete_all(), 2)
         self.assertEqual(
-            (self.data_dir / "items.csv").read_text(), "name,qty\n"
+            (self.data_dir / "items.csv").read_text(), "sku,name,qty\n"
         )
         self.assertEqual(items.delete_all(), 0)
 
     def test_delete_removes_only_matching_rows(self) -> None:
         items = self.db.table("items")
-        items.insert(name="bolt", qty=10)
-        items.insert(name="nut", qty=25)
-        items.insert(name="washer", qty=10)
+        items.insert(sku="B1", name="bolt", qty=10)
+        items.insert(sku="N1", name="nut", qty=25)
+        items.insert(sku="W1", name="washer", qty=10)
 
         removed = items.where("qty", "=", 10).delete()
         self.assertEqual(removed, 2)
         self.assertEqual(
             (self.data_dir / "items.csv").read_text(),
-            "name,qty\nnut,25\n",
+            "sku,name,qty\nN1,nut,25\n",
         )
 
     def test_update_validates_columns_types_and_cleans_up_on_bad_header(
         self,
     ) -> None:
         items = self.db.table("items")
-        items.insert(name="bolt", qty=10)
+        items.insert(sku="B1", name="bolt", qty=10)
         with self.assertRaises(ValueError):
             items.where("name", "=", "bolt").update(bogus=1)
         with self.assertRaises(TypeError):
@@ -358,65 +733,76 @@ class TestBIDBMS(unittest.TestCase):
             items.where("name", "=", "bolt").update(qty=False)
 
         (self.data_dir / "items.csv").write_text(
-            "qty,name\n10,bolt\n", encoding="utf-8"
+            "qty,name,sku\n10,bolt,B1\n", encoding="utf-8"
         )
         with self.assertRaises(ValueError):
             items.where("name", "=", "bolt").update(qty=20)
-        # Failed rewrite must not leave temporary files behind.
         self.assertEqual(
             sorted(p.name for p in self.data_dir.iterdir()),
-            ["_structure.csv", "items.csv"],
+            ["_keys.csv", "_structure.csv", "items.csv"],
         )
 
     def test_insert_and_update_allow_column_named_self(self) -> None:
-        self.db.create_table("notes", {"self": str, "body": str})
+        self.db.create_table(
+            "notes", {"id": int, "self": str, "body": str}, primary_key="id"
+        )
         notes = self.db.table("notes")
-        notes.insert(self="a", body="hello")
+        notes.insert(id=1, self="a", body="hello")
         count = notes.where("body", "=", "hello").update(self="b")
         self.assertEqual(count, 1)
-        self.assertEqual(notes.select("*").all(), [{"self": "b", "body": "hello"}])
+        self.assertEqual(
+            notes.select("*").all(), [{"id": 1, "self": "b", "body": "hello"}]
+        )
 
     def test_insert_many_validates_batch_before_writing(self) -> None:
         items = self.db.table("items")
         self.assertEqual(items.insert_many([]), 0)
         with self.assertRaises(ValueError):
             items.where("name", "=", "bolt").insert_many(
-                [{"name": "bolt", "qty": 1}]
+                [{"sku": "B1", "name": "bolt", "qty": 1}]
             )
         with self.assertRaises(TypeError):
             items.insert_many({})  # type: ignore
         with self.assertRaises(TypeError):
             items.insert_many("")  # type: ignore
         with self.assertRaises(TypeError):
-            items.insert_many([{"name": "bolt", "qty": 1}, "bad"])  # type: ignore
+            items.insert_many(
+                [{"sku": "B1", "name": "bolt", "qty": 1}, "bad"]  # type: ignore
+            )
         with self.assertRaises(ValueError):
-            items.insert_many([{"name": "bolt", "qty": 1}, {"name": "nut"}])
-        # Nothing was written when a later row in the batch failed.
+            items.insert_many(
+                [{"sku": "B1", "name": "bolt", "qty": 1}, {"sku": "N1", "name": "nut"}]
+            )
         self.assertEqual(items.select("*").all(), [])
 
         count = items.insert_many(
             [
-                {"name": "bolt", "qty": 10},
-                {"name": "nut", "qty": 25},
+                {"sku": "B1", "name": "bolt", "qty": 10},
+                {"sku": "N1", "name": "nut", "qty": 25},
             ]
         )
         self.assertEqual(count, 2)
         self.assertEqual(
             (self.data_dir / "items.csv").read_text(),
-            "name,qty\nbolt,10\nnut,25\n",
+            "sku,name,qty\nB1,bolt,10\nN1,nut,25\n",
         )
 
     def test_chained_where_and_special_characters_round_trip(
         self,
     ) -> None:
-        self.db.create_table("notes", {"author": str, "body": str})
+        self.db.create_table(
+            "notes",
+            {"id": int, "author": str, "body": str},
+            primary_key="id",
+        )
         notes = self.db.table("notes")
         notes.insert(
+            id=1,
             author="Knausgård",
             body='Line 1, with "quotes"\nLine 2',
         )
-        notes.insert(author="García Márquez", body="Keep me")
-        notes.insert(author="Knausgård", body="Drop me")
+        notes.insert(id=2, author="García Márquez", body="Keep me")
+        notes.insert(id=3, author="Knausgård", body="Drop me")
 
         updated = (
             notes.where("author", "=", "Knausgård")
@@ -436,10 +822,11 @@ class TestBIDBMS(unittest.TestCase):
             notes.select("*").all(),
             [
                 {
+                    "id": 1,
                     "author": "Knausgård",
                     "body": 'Edited, "still quoted"\nLine 2',
                 },
-                {"author": "García Márquez", "body": "Keep me"},
+                {"id": 2, "author": "García Márquez", "body": "Keep me"},
             ],
         )
 
@@ -455,15 +842,14 @@ class TestBIDBMS(unittest.TestCase):
 
     def test_select_is_required_and_validates_lazily(self) -> None:
         items = self.db.table("items")
-        items.insert(name="bolt", qty=10)
-        items.insert(name="nut", qty=25)
+        items.insert(sku="B1", name="bolt", qty=10)
+        items.insert(sku="N1", name="nut", qty=25)
 
         with self.assertRaisesRegex(ValueError, r"select\('\*'\)"):
             items.all()
         with self.assertRaisesRegex(ValueError, r"select\('\*'\)"):
             items.where("qty", "=", 25).all()
 
-        # Invalid .select() calls only fail at execution, and can be overridden first.
         bad_empty = items.select()
         bad_type = items.select(123)  # type: ignore[arg-type]
         bad_star_mix = items.select("*", "name")
@@ -488,7 +874,6 @@ class TestBIDBMS(unittest.TestCase):
             [{"name": "nut"}],
         )
 
-        # Projection, column order, and chaining order independence
         names_only = items.where("qty", "=", 25).select("name")
         self.assertEqual(names_only.all(), [{"name": "nut"}])
         self.assertEqual(
@@ -499,12 +884,13 @@ class TestBIDBMS(unittest.TestCase):
         self.assertEqual(reordered, [{"qty": 10, "name": "bolt"}])
         self.assertEqual(list(reordered[0]), ["qty", "name"])
 
-        # Immutable branching: base query stays unselected and override copies
         with self.assertRaises(ValueError):
             items.all()
         all_cols = names_only.select("*")
         self.assertEqual(names_only.all(), [{"name": "nut"}])
-        self.assertEqual(all_cols.all(), [{"name": "nut", "qty": 25}])
+        self.assertEqual(
+            all_cols.all(), [{"sku": "N1", "name": "nut", "qty": 25}]
+        )
         self.assertEqual(
             repr(names_only),
             "Query(_table='items', _filters=(('qty', '=', 25),), _select=('name',))",
@@ -544,7 +930,6 @@ class TestBIDBMS(unittest.TestCase):
 
     def test_sql_requires_select_like_all(self) -> None:
         items = self.db.table("items").where("name", "=", "bolt")
-        # No hidden SELECT *: sql() refuses what all() refuses, by shape.
         with self.assertRaisesRegex(ValueError, r"sql\(\) requires \.select"):
             items.sql()
         with self.assertRaises(ValueError):
@@ -553,20 +938,19 @@ class TestBIDBMS(unittest.TestCase):
             items.select(123).sql()  # type: ignore[arg-type]
         with self.assertRaises(ValueError):
             items.select("*", "name").sql()
-        # all() keeps its own message.
         with self.assertRaisesRegex(ValueError, r"all\(\) requires \.select"):
             items.all()
 
     def test_write_methods_refuse_select(self) -> None:
         items = self.db.table("items")
-        items.insert(name="bolt", qty=10)
+        items.insert(sku="B1", name="bolt", qty=10)
         selected = items.select("name")
         filtered_selected = items.where("name", "=", "bolt").select("name")
 
         with self.assertRaises(ValueError):
-            selected.insert(name="nut", qty=5)
+            selected.insert(sku="N1", name="nut", qty=5)
         with self.assertRaises(ValueError):
-            selected.insert_many([{"name": "nut", "qty": 5}])
+            selected.insert_many([{"sku": "N1", "name": "nut", "qty": 5}])
         with self.assertRaises(ValueError):
             filtered_selected.update(qty=20)
         with self.assertRaises(ValueError):

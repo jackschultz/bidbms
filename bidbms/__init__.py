@@ -1,3 +1,3 @@
-from .engine import BIDBMS, Query
+from .engine import BIDBMS, IntegrityError, Query
 
-__all__ = ["BIDBMS", "Query"]
+__all__ = ["BIDBMS", "IntegrityError", "Query"]

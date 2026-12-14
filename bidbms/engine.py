@@ -1,4 +1,4 @@
-"""A minimal CSV-backed database engine with a structure table."""
+"""A minimal CSV-backed database engine with primary keys and unique constraints."""
 
 from __future__ import annotations
 
@@ -22,14 +22,98 @@ STRUCTURE_COLUMNS: dict[str, type] = {
     "column": str,
     "type": str,
 }
+# One row per column of each key: a table's primary key is constraint 1,
+# kind "primary", and each unique rule after it is kind "unique".
+KEYS = "_keys"
+KEYS_COLUMNS: dict[str, type] = {
+    "table": str,
+    "constraint": int,
+    "kind": str,
+    "position": int,
+    "column": str,
+}
 OPERATORS: dict[str, Callable[[str | int, str | int], bool]] = {
     "=": operator.eq
+}
+
+
+class IntegrityError(ValueError):
+    """Raised when a write violates a primary key or unique constraint."""
+
+
+@dataclass(frozen=True)
+class _TableSchema:
+    columns: dict[str, type]
+    primary_key: tuple[str, ...]
+    unique: tuple[tuple[str, ...], ...] = ()
+
+
+SYSTEM_TABLES: dict[str, _TableSchema] = {
+    STRUCTURE: _TableSchema(
+        columns=STRUCTURE_COLUMNS,
+        primary_key=("table", "column"),
+    ),
+    KEYS: _TableSchema(
+        columns=KEYS_COLUMNS,
+        primary_key=("table", "constraint", "position"),
+        unique=(("table", "constraint", "column"),),
+    ),
 }
 
 
 def _validate_name(kind: str, name: str) -> None:
     if not NAME.fullmatch(name) or keyword.iskeyword(name):
         raise ValueError(f"Bad {kind} name: {name}")
+
+
+def _normalize_key(
+    kind: str, cols: str | tuple[str, ...], columns: dict[str, type]
+) -> tuple[str, ...]:
+    if isinstance(cols, str):
+        key = (cols,)
+    elif isinstance(cols, tuple):
+        if not cols:
+            raise ValueError(f"{kind} requires at least one column")
+        for col in cols:
+            if not isinstance(col, str):
+                raise TypeError(f"{kind} column names must be str")
+        key = cols
+    else:
+        raise TypeError(f"{kind} must be a column name or tuple of column names")
+    seen: set[str] = set()
+    for col in key:
+        if col not in columns:
+            raise ValueError(f"Unknown column in {kind}: {col}")
+        if col in seen:
+            raise ValueError(f"Duplicate column in {kind}: {col}")
+        seen.add(col)
+    return key
+
+
+def _normalize_unique(
+    unique: list[str | tuple[str, ...]] | None,
+    columns: dict[str, type],
+) -> tuple[tuple[str, ...], ...]:
+    if unique is None:
+        return ()
+    if not isinstance(unique, list):
+        raise TypeError(
+            "unique must be a list of column names or composite tuples, "
+            "e.g. unique=['email'] or unique=[('title', 'author', 'copy')]"
+        )
+    return tuple(_normalize_key("unique", item, columns) for item in unique)
+
+
+def _key_values(
+    row: dict[str, str | int], cols: tuple[str, ...]
+) -> tuple[str | int, ...]:
+    return tuple(row[col] for col in cols)
+
+
+def _format_key(
+    cols: tuple[str, ...], values: tuple[str | int, ...]
+) -> str:
+    return ", ".join(f"{col}={val!r}" for col, val in zip(cols, values))
 
 
 @dataclass(frozen=True)
@@ -70,11 +154,11 @@ class Query:
             params = [val for _, _, val in self._filters]
         return " ".join(parts), params
 
-    def _resolve(self) -> dict[str, type]:
-        tables = self._db._load_structure()
-        if self._table not in tables:
+    def _resolve(self) -> _TableSchema:
+        schemas = self._db._load_schemas()
+        if self._table not in schemas:
             raise ValueError(f"Unknown table: {self._table}")
-        return tables[self._table]
+        return schemas[self._table]
 
     def _require_select(self, method: str) -> tuple[str, ...]:
         """Check the select's shape, which needs no disk read."""
@@ -127,26 +211,41 @@ class Query:
         )
 
     def _require_mutable(self) -> None:
-        if self._table == STRUCTURE:
-            raise ValueError("Cannot modify _structure directly")
+        if self._table in SYSTEM_TABLES:
+            raise ValueError(f"Cannot modify {self._table} directly")
 
     def _require_no_select(self, method: str) -> None:
         if self._select is not None:
             raise ValueError(f"{method}() cannot be used with .select(...)")
+
+    def _validate_update_values(
+        self, schema: _TableSchema, values: dict[str, str | int]
+    ) -> tuple[tuple[str, tuple[str, ...]], ...]:
+        self._db._validate(schema.columns, values)
+        all_keys = (
+            ("primary key", schema.primary_key),
+            *(("unique key", cols) for cols in schema.unique),
+        )
+        return tuple(
+            (label, cols)
+            for label, cols in all_keys
+            if any(col in values for col in cols)
+        )
 
     def insert(self, /, **values: str | int) -> dict[str, str | int]:
         self._require_mutable()
         self._require_no_select("insert")
         if self._filters:
             raise ValueError("insert() cannot be used with .where(...)")
-        columns = self._resolve()
-        ordered = self._db._prepare_row(columns, values)
+        schema = self._resolve()
+        row = self._db._prepare_row(schema.columns, values)
+        self._db._check_insert_uniqueness(self._table_path(), schema, [row])
         with open(
             self._table_path(), "a", newline="", encoding="utf-8"
         ) as f:
             writer = csv.writer(f, lineterminator="\n")
-            writer.writerow(ordered)
-        return dict(zip(columns, ordered))
+            writer.writerow(row.values())
+        return row
 
     def insert_many(
         self, rows: Iterable[dict[str, str | int]]
@@ -159,28 +258,31 @@ class Query:
             )
         if isinstance(rows, (str, bytes, dict)):
             raise TypeError("rows must be an iterable of row dicts")
-        columns = self._resolve()
-        prepared: list[list[str | int]] = []
+        schema = self._resolve()
+        prepared: list[dict[str, str | int]] = []
         for raw in rows:
             if not isinstance(raw, dict):
                 raise TypeError("Each row must be a dict")
-            prepared.append(self._db._prepare_row(columns, raw))
+            prepared.append(self._db._prepare_row(schema.columns, raw))
         if not prepared:
             return 0
+        self._db._check_insert_uniqueness(
+            self._table_path(), schema, prepared
+        )
         with open(
             self._table_path(), "a", newline="", encoding="utf-8"
         ) as f:
             writer = csv.writer(f, lineterminator="\n")
-            writer.writerows(prepared)
+            writer.writerows(row.values() for row in prepared)
         return len(prepared)
 
     def all(self) -> list[dict[str, str | int]]:
-        columns = self._resolve()
-        selected = self._resolve_select(columns)
-        self._validate_filters(columns)
+        schema = self._resolve()
+        selected = self._resolve_select(schema.columns)
+        self._validate_filters(schema.columns)
         return [
             {col: row[col] for col in selected}
-            for row in self._db._scan(self._table_path(), columns)
+            for row in self._db._scan(self._table_path(), schema.columns)
             if self._matches(row)
         ]
 
@@ -194,15 +296,16 @@ class Query:
             )
         if not values:
             raise ValueError("update() requires at least one column value")
-        columns = self._resolve()
-        self._validate_filters(columns)
-        self._db._validate(columns, values)
+        schema = self._resolve()
+        self._validate_filters(schema.columns)
+        key_checks = self._validate_update_values(schema, values)
         return self._db._rewrite(
             self._table,
             self._table_path(),
-            columns,
+            schema.columns,
             self._matches,
             values,
+            key_checks,
         )
 
     def update_all(self, /, **values: str | int) -> int:
@@ -217,14 +320,15 @@ class Query:
             raise ValueError(
                 "update_all() requires at least one column value"
             )
-        columns = self._resolve()
-        self._db._validate(columns, values)
+        schema = self._resolve()
+        key_checks = self._validate_update_values(schema, values)
         return self._db._rewrite(
             self._table,
             self._table_path(),
-            columns,
+            schema.columns,
             lambda _row: True,
             values,
+            key_checks,
         )
 
     def delete(self) -> int:
@@ -235,12 +339,12 @@ class Query:
                 "delete() requires at least one .where(...); "
                 "use .delete_all() to delete every row"
             )
-        columns = self._resolve()
-        self._validate_filters(columns)
+        schema = self._resolve()
+        self._validate_filters(schema.columns)
         return self._db._rewrite(
             self._table,
             self._table_path(),
-            columns,
+            schema.columns,
             self._matches,
             None,
         )
@@ -253,11 +357,11 @@ class Query:
                 "delete_all() cannot be used with .where(...); "
                 "use .delete() instead"
             )
-        columns = self._resolve()
+        schema = self._resolve()
         return self._db._rewrite(
             self._table,
             self._table_path(),
-            columns,
+            schema.columns,
             lambda _row: True,
             None,
         )
@@ -267,17 +371,34 @@ class BIDBMS:
     def __init__(self, data_dir: str | Path) -> None:
         self.data_dir = Path(data_dir)
 
-    def _load_structure(self) -> dict[str, dict[str, type]]:
-        structure = self.data_dir / f"{STRUCTURE}.csv"
-        tables: dict[str, dict[str, type]] = {
-            STRUCTURE: STRUCTURE_COLUMNS
-        }
-        for row in self._scan(structure, STRUCTURE_COLUMNS):
+    def _load_schemas(self) -> dict[str, _TableSchema]:
+        columns: dict[str, dict[str, type]] = {}
+        for row in self._scan(
+            self.data_dir / f"{STRUCTURE}.csv", STRUCTURE_COLUMNS
+        ):
             if row["type"] not in TYPES:
                 raise ValueError(f"Unsupported type: {row['type']}")
-            columns = tables.setdefault(row["table"], {})
-            columns[row["column"]] = TYPES[row["type"]]
-        return tables
+            table_columns = columns.setdefault(row["table"], {})
+            table_columns[row["column"]] = TYPES[row["type"]]
+        constraints: dict[str, dict[int, list[dict[str, str | int]]]] = {}
+        for row in self._scan(self.data_dir / f"{KEYS}.csv", KEYS_COLUMNS):
+            table_constraints = constraints.setdefault(row["table"], {})
+            table_constraints.setdefault(row["constraint"], []).append(row)
+        schemas = dict(SYSTEM_TABLES)
+        for table, cols in columns.items():
+            primary_key: tuple[str, ...] = ()
+            unique: list[tuple[str, ...]] = []
+            for _, key_rows in sorted(constraints[table].items()):
+                key_rows.sort(key=lambda r: r["position"])
+                key = tuple(r["column"] for r in key_rows)
+                if key_rows[0]["kind"] == "primary":
+                    primary_key = key
+                else:
+                    unique.append(key)
+            schemas[table] = _TableSchema(
+                columns=cols, primary_key=primary_key, unique=tuple(unique)
+            )
+        return schemas
 
     def _validate(
         self, columns: dict[str, type], values: dict
@@ -292,12 +413,39 @@ class BIDBMS:
 
     def _prepare_row(
         self, columns: dict[str, type], values: dict[str, str | int]
-    ) -> list[str | int]:
+    ) -> dict[str, str | int]:
         self._validate(columns, values)
         missing = [c for c in columns if c not in values]
         if missing:
             raise ValueError(f"Missing columns: {missing}")
-        return [values[col] for col in columns]
+        return {col: values[col] for col in columns}
+
+    def _check_insert_uniqueness(
+        self,
+        path: Path,
+        schema: _TableSchema,
+        rows: list[dict[str, str | int]],
+    ) -> None:
+        checks: list[tuple[str, tuple[str, ...]]] = [
+            ("primary key", schema.primary_key),
+            *(("unique key", cols) for cols in schema.unique),
+        ]
+        incoming: list[set[tuple[str | int, ...]]] = [set() for _ in checks]
+        for row in rows:
+            for idx, (label, cols) in enumerate(checks):
+                key = _key_values(row, cols)
+                if key in incoming[idx]:
+                    raise IntegrityError(
+                        f"Duplicate {label}: {_format_key(cols, key)}"
+                    )
+                incoming[idx].add(key)
+        for existing in self._scan(path, schema.columns):
+            for idx, (label, cols) in enumerate(checks):
+                key = _key_values(existing, cols)
+                if key in incoming[idx]:
+                    raise IntegrityError(
+                        f"Duplicate {label}: {_format_key(cols, key)}"
+                    )
 
     def _scan(
         self, path: Path, columns: dict[str, type]
@@ -319,9 +467,11 @@ class BIDBMS:
         columns: dict[str, type],
         matches: Callable[[dict[str, str | int]], bool],
         updates: dict[str, str | int] | None = None,
+        key_checks: tuple[tuple[str, tuple[str, ...]], ...] = (),
     ) -> int:
         tmp_path: Path | None = None
         count = 0
+        seen: list[set[tuple[str | int, ...]]] = [set() for _ in key_checks]
         try:
             with tempfile.NamedTemporaryFile(
                 "w",
@@ -341,6 +491,14 @@ class BIDBMS:
                         if updates is None:
                             continue
                         row = {**row, **updates}
+                    for idx, (label, cols) in enumerate(key_checks):
+                        key = _key_values(row, cols)
+                        if key in seen[idx]:
+                            raise IntegrityError(
+                                f"Duplicate {label}: "
+                                f"{_format_key(cols, key)}"
+                            )
+                        seen[idx].add(key)
                     writer.writerow(row.values())
                 out.flush()
             shutil.copymode(path, tmp_path)
@@ -352,7 +510,12 @@ class BIDBMS:
         return count
 
     def create_table(
-        self, table: str, columns: dict[str, type]
+        self,
+        table: str,
+        columns: dict[str, type],
+        *,
+        primary_key: str | tuple[str, ...],
+        unique: list[str | tuple[str, ...]] | None = None,
     ) -> None:
         _validate_name("table", table)
         if not columns:
@@ -363,14 +526,19 @@ class BIDBMS:
                 raise ValueError(
                     f"Unsupported type for {col}: {col_type}"
                 )
+        pk_cols = _normalize_key("primary_key", primary_key, columns)
+        unique_cols = _normalize_unique(unique, columns)
+
         structure = self.data_dir / f"{STRUCTURE}.csv"
+        keys = self.data_dir / f"{KEYS}.csv"
         if not structure.exists():
             self.data_dir.mkdir(parents=True, exist_ok=True)
             structure.write_text(
                 ",".join(STRUCTURE_COLUMNS) + "\n", encoding="utf-8"
             )
-        tables = self._load_structure()
-        if table in tables:
+            keys.write_text(",".join(KEYS_COLUMNS) + "\n", encoding="utf-8")
+        schemas = self._load_schemas()
+        if table in schemas:
             raise ValueError(f"Table already exists: {table}")
         path = self.data_dir / f"{table}.csv"
         with open(path, "x", newline="", encoding="utf-8") as f:
@@ -379,6 +547,15 @@ class BIDBMS:
             writer = csv.writer(f, lineterminator="\n")
             for col, col_type in columns.items():
                 writer.writerow([table, col, col_type.__name__])
+        table_keys = [
+            ("primary", pk_cols),
+            *(("unique", cols) for cols in unique_cols),
+        ]
+        with open(keys, "a", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f, lineterminator="\n")
+            for number, (kind, key) in enumerate(table_keys, start=1):
+                for position, col in enumerate(key, start=1):
+                    writer.writerow([table, number, kind, position, col])
 
     def table(self, table: str) -> Query:
         return Query(self, table)
