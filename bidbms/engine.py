@@ -1,10 +1,9 @@
-"""A minimal CSV-backed database engine with keys and sequences."""
+"""A minimal CSV-backed database engine with keys, sequences, and a query planner."""
 
 from __future__ import annotations
 
 import csv
 import keyword
-import operator
 import os
 import re
 import shutil
@@ -12,6 +11,23 @@ import tempfile
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Any
+
+from .executor import (
+    DIRECTIONS,
+    PATTERN_OPERATORS,
+    SET_OPERATORS,
+    PlanNode,
+    build_count_plan,
+    build_plan,
+    execute_plan,
+    format_plan,
+    normalize_op,
+    prepare_checks,
+    row_matches,
+    validate_filters,
+    wrap_analyze,
+)
 
 TYPES: dict[str, type] = {"int": int, "str": str}
 # Lowercase letters, digits and underscores, starting with a letter.
@@ -41,9 +57,6 @@ SEQUENCE_COLUMNS: dict[str, type] = {
     "name": str,
     "last_value": int,
     "is_called": str,
-}
-OPERATORS: dict[str, Callable[[str | int, str | int], bool]] = {
-    "=": operator.eq
 }
 
 
@@ -244,8 +257,11 @@ class Query:
 
     _db: BIDBMS = field(repr=False)
     _table: str
-    _filters: tuple[tuple[str, str, str | int], ...] = ()
+    _filters: tuple[tuple[str, str, Any], ...] = ()
     _select: tuple[str, ...] | None = None
+    _order_by: tuple[tuple[str, str], ...] = ()
+    _limit: int | None = None
+    _offset: int | None = None
 
     def _table_path(self) -> Path:
         return self._db.data_dir / f"{self._table}.csv"
@@ -253,27 +269,117 @@ class Query:
     def select(self, *columns: str) -> Query:
         return replace(self, _select=columns)
 
-    def where(self, column: str, op: str, value: str | int) -> Query:
+    def where(self, column: str, op: str, value: Any) -> Query:
+        stored = (
+            tuple(value)
+            if isinstance(value, (list, set, frozenset))
+            else value
+        )
         return replace(
-            self, _filters=self._filters + ((column, op, value),)
+            self, _filters=self._filters + ((column, op, stored),)
         )
 
-    def sql(self) -> tuple[str, list[str | int]]:
+    def order_by(self, column: str, direction: str = "asc") -> Query:
+        return replace(
+            self, _order_by=self._order_by + ((column, direction),)
+        )
+
+    def limit(self, n: int) -> Query:
+        return replace(self, _limit=n)
+
+    def offset(self, n: int) -> Query:
+        return replace(self, _offset=n)
+
+    def _validate_order_by_shape(self) -> tuple[tuple[str, str], ...]:
+        normalized: list[tuple[str, str]] = []
+        for col, direction in self._order_by:
+            if not isinstance(col, str):
+                raise TypeError("order_by() column name must be str")
+            if not isinstance(direction, str):
+                raise TypeError("order_by() direction must be str")
+            low = direction.lower()
+            if low not in DIRECTIONS:
+                raise ValueError(
+                    f"Unsupported sort direction: {direction!r} "
+                    "(expected 'asc' or 'desc')"
+                )
+            normalized.append((col, low))
+        return tuple(normalized)
+
+    def _validate_order_by(
+        self, columns: dict[str, type]
+    ) -> tuple[tuple[str, str], ...]:
+        normalized = self._validate_order_by_shape()
+        for col, _ in normalized:
+            if col not in columns:
+                raise ValueError(f"Unknown column: {col}")
+        return normalized
+
+    def _validate_bound(self, name: str, value: int | None) -> int | None:
+        if value is None:
+            return None
+        if type(value) is not int:
+            raise TypeError(f"{name}() requires a non-negative int")
+        if value < 0:
+            raise ValueError(f"{name}() requires a non-negative int")
+        return value
+
+    def sql(self, *, count: bool = False) -> tuple[str, list[str | int]]:
         """Format this query as a SELECT and its parameters, for reading.
 
-        Like .all(), it needs .select(...), so there is no hidden
-        SELECT *. Nothing runs the result. Table and column names are
-        written as given, not checked against _structure.csv or quoted,
-        so a name that is an SQL keyword, such as table or order, makes
-        SQL that PostgreSQL and SQLite reject.
+        Like .all(), it needs .select(...) unless count=True. Nothing runs
+        the result. Table and column names are written as given, not checked
+        against _structure.csv or quoted, so a name that is an SQL keyword,
+        such as table or order, makes SQL that PostgreSQL and SQLite reject.
         """
-        cols = ", ".join(self._require_select("sql"))
-        parts = [f"SELECT {cols} FROM {self._table}"]
+        if count:
+            self._require_no_read_clauses("sql(count=True)")
+            parts = [f"SELECT COUNT(*) FROM {self._table}"]
+            order_terms: tuple[tuple[str, str], ...] = ()
+            limit_val: int | None = None
+            offset_val: int | None = None
+        else:
+            cols = ", ".join(self._require_select("sql"))
+            order_terms = self._validate_order_by_shape()
+            limit_val = self._validate_bound("limit", self._limit)
+            offset_val = self._validate_bound("offset", self._offset)
+            parts = [f"SELECT {cols} FROM {self._table}"]
+
         params: list[str | int] = []
         if self._filters:
-            clauses = [f"{col} {op} ?" for col, op, _ in self._filters]
+            clauses: list[str] = []
+            for col, raw_op, val in self._filters:
+                if not isinstance(col, str):
+                    raise TypeError("Column name must be str")
+                op = normalize_op(raw_op)
+                if op in SET_OPERATORS:
+                    if not isinstance(val, (list, tuple, set, frozenset)):
+                        raise TypeError(
+                            f"{op!r} requires a list, tuple, or set"
+                        )
+                    if not val:
+                        clauses.append("1 = 0" if op == "in" else "1 = 1")
+                    else:
+                        marks = ", ".join("?" for _ in val)
+                        clauses.append(f"{col} {op.upper()} ({marks})")
+                        params.extend(val)
+                elif op in PATTERN_OPERATORS:
+                    clauses.append(f"{col} {op.upper()} ?")
+                    params.append(val)
+                else:
+                    clauses.append(f"{col} {op} ?")
+                    params.append(val)
             parts.append("WHERE " + " AND ".join(clauses))
-            params = [val for _, _, val in self._filters]
+        if order_terms:
+            terms = ", ".join(
+                f"{col} {direction.upper()}"
+                for col, direction in order_terms
+            )
+            parts.append("ORDER BY " + terms)
+        if limit_val is not None:
+            parts.append(f"LIMIT {limit_val}")
+        if offset_val is not None:
+            parts.append(f"OFFSET {offset_val}")
         return " ".join(parts), params
 
     def _resolve(self) -> _TableSchema:
@@ -303,9 +409,9 @@ class Query:
         return self._select
 
     def _resolve_select(
-        self, columns: dict[str, type]
+        self, columns: dict[str, type], method: str = "all"
     ) -> tuple[str, ...]:
-        selected = self._require_select("all")
+        selected = self._require_select(method)
         if selected == ("*",):
             return tuple(columns)
         seen: set[str] = set()
@@ -318,27 +424,23 @@ class Query:
         return selected
 
     def _validate_filters(self, columns: dict[str, type]) -> None:
-        for col, op, val in self._filters:
-            if op not in OPERATORS:
-                supported = ", ".join(repr(k) for k in OPERATORS)
-                raise ValueError(
-                    f"Unsupported operator: {op!r} "
-                    f"(supported: {supported})"
-                )
-            self._db._validate(columns, {col: val})
-
-    def _matches(self, row: dict[str, str | int]) -> bool:
-        return all(
-            OPERATORS[op](row[col], val) for col, op, val in self._filters
-        )
+        validate_filters(columns, self._filters)
 
     def _require_mutable(self) -> None:
         if self._table in SYSTEM_TABLES:
             raise ValueError(f"Cannot modify {self._table} directly")
 
-    def _require_no_select(self, method: str) -> None:
+    def _require_no_read_clauses(self, method: str) -> None:
         if self._select is not None:
             raise ValueError(f"{method}() cannot be used with .select(...)")
+        if self._order_by:
+            raise ValueError(
+                f"{method}() cannot be used with .order_by(...)"
+            )
+        if self._limit is not None:
+            raise ValueError(f"{method}() cannot be used with .limit(...)")
+        if self._offset is not None:
+            raise ValueError(f"{method}() cannot be used with .offset(...)")
 
     def _validate_update_values(
         self, schema: _TableSchema, values: dict[str, str | int]
@@ -354,9 +456,46 @@ class Query:
             if any(col in values for col in cols)
         )
 
+    def _plan_read(
+        self, method: str, *, limit_override: int | None = None
+    ) -> PlanNode:
+        schema = self._resolve()
+        selected = self._resolve_select(schema.columns, method)
+        self._validate_filters(schema.columns)
+        order_terms = self._validate_order_by(schema.columns)
+        limit_val = self._validate_bound("limit", self._limit)
+        offset_val = self._validate_bound("offset", self._offset)
+        if limit_override is not None:
+            limit_val = (
+                limit_override
+                if limit_val is None
+                else min(limit_val, limit_override)
+            )
+        return build_plan(
+            path=self._table_path(),
+            table=self._table,
+            columns=schema.columns,
+            selected=selected,
+            filters=self._filters,
+            order_by=order_terms,
+            offset=offset_val,
+            limit=limit_val,
+        )
+
+    def _plan_count(self, method: str) -> PlanNode:
+        self._require_no_read_clauses(method)
+        schema = self._resolve()
+        self._validate_filters(schema.columns)
+        return build_count_plan(
+            path=self._table_path(),
+            table=self._table,
+            columns=schema.columns,
+            filters=self._filters,
+        )
+
     def insert(self, /, **values: str | int) -> dict[str, str | int]:
         self._require_mutable()
-        self._require_no_select("insert")
+        self._require_no_read_clauses("insert")
         if self._filters:
             raise ValueError("insert() cannot be used with .where(...)")
         schema = self._resolve()
@@ -373,7 +512,7 @@ class Query:
         self, rows: Iterable[dict[str, str | int]]
     ) -> int:
         self._require_mutable()
-        self._require_no_select("insert_many")
+        self._require_no_read_clauses("insert_many")
         if self._filters:
             raise ValueError(
                 "insert_many() cannot be used with .where(...)"
@@ -399,18 +538,41 @@ class Query:
         return len(prepared)
 
     def all(self) -> list[dict[str, str | int]]:
-        schema = self._resolve()
-        selected = self._resolve_select(schema.columns)
-        self._validate_filters(schema.columns)
-        return [
-            {col: row[col] for col in selected}
-            for row in self._db._scan(self._table_path(), schema.columns)
-            if self._matches(row)
-        ]
+        plan = self._plan_read("all")
+        return execute_plan(plan)
+
+    def first(self) -> dict[str, str | int] | None:
+        """Return the first row produced by the plan (LIMIT 1), or None."""
+        plan = self._plan_read("first", limit_override=1)
+        rows = execute_plan(plan)
+        return rows[0] if rows else None
+
+    def count(self) -> int:
+        plan = self._plan_count("count")
+        [row] = execute_plan(plan)
+        return int(row["count"])
+
+    def explain(
+        self, *, analyze: bool = False, count: bool = False
+    ) -> str:
+        """Build and format the query plan (runs and times it if analyze=True).
+
+        Without analyze, reads _structure.csv to validate and build the plan
+        without opening the table CSV file.
+        """
+        plan = (
+            self._plan_count("explain(count=True)")
+            if count
+            else self._plan_read("explain")
+        )
+        if analyze:
+            plan = wrap_analyze(plan)
+            execute_plan(plan)
+        return format_plan(plan)
 
     def update(self, /, **values: str | int) -> int:
         self._require_mutable()
-        self._require_no_select("update")
+        self._require_no_read_clauses("update")
         if not self._filters:
             raise ValueError(
                 "update() requires at least one .where(...); "
@@ -420,19 +582,20 @@ class Query:
             raise ValueError("update() requires at least one column value")
         schema = self._resolve()
         self._validate_filters(schema.columns)
+        checks = prepare_checks(self._filters)
         key_checks = self._validate_update_values(schema, values)
         return self._db._rewrite(
             self._table,
             self._table_path(),
             schema.columns,
-            self._matches,
+            lambda row: row_matches(row, checks),
             values,
             key_checks,
         )
 
     def update_all(self, /, **values: str | int) -> int:
         self._require_mutable()
-        self._require_no_select("update_all")
+        self._require_no_read_clauses("update_all")
         if self._filters:
             raise ValueError(
                 "update_all() cannot be used with .where(...); "
@@ -455,7 +618,7 @@ class Query:
 
     def delete(self) -> int:
         self._require_mutable()
-        self._require_no_select("delete")
+        self._require_no_read_clauses("delete")
         if not self._filters:
             raise ValueError(
                 "delete() requires at least one .where(...); "
@@ -463,17 +626,18 @@ class Query:
             )
         schema = self._resolve()
         self._validate_filters(schema.columns)
+        checks = prepare_checks(self._filters)
         return self._db._rewrite(
             self._table,
             self._table_path(),
             schema.columns,
-            self._matches,
+            lambda row: row_matches(row, checks),
             None,
         )
 
     def delete_all(self) -> int:
         self._require_mutable()
-        self._require_no_select("delete_all")
+        self._require_no_read_clauses("delete_all")
         if self._filters:
             raise ValueError(
                 "delete_all() cannot be used with .where(...); "

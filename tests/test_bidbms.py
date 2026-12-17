@@ -8,7 +8,7 @@ from dataclasses import FrozenInstanceError
 from pathlib import Path
 from unittest import mock
 
-from bidbms import BIDBMS, IntegrityError
+from bidbms import BIDBMS, IntegrityError, executor
 
 
 class TestBIDBMS(unittest.TestCase):
@@ -36,7 +36,8 @@ class TestBIDBMS(unittest.TestCase):
         )
         self.assertEqual(
             repr(pending),
-            "Query(_table='items', _filters=(('name', '=', 'bolt'),), _select=('*',))",
+            "Query(_table='items', _filters=(('name', '=', 'bolt'),), "
+            "_select=('*',), _order_by=(), _limit=None, _offset=None)",
         )
         self.assertEqual(
             pending.sql(),
@@ -623,9 +624,9 @@ class TestBIDBMS(unittest.TestCase):
 
         missing = self.db.table("missing").select("*")
         bad_col = items.where("bogus", "=", "x")
-        bad_gt = items.where("qty", ">", 5)
-        bad_in = items.where("qty", "in", [5])  # type: ignore[arg-type]
-        bad_is = items.where("qty", "is", None)  # type: ignore[arg-type]
+        bad_between = items.where("qty", "between", (1, 5))
+        bad_regex = items.where("name", "~", "b.*")
+        bad_is = items.where("qty", "is", None)
         bad_str = items.where("qty", "=", "10")
         bad_bool = items.where("qty", "=", True)
 
@@ -639,10 +640,10 @@ class TestBIDBMS(unittest.TestCase):
             bad_col.delete()
         with self.assertRaises(ValueError):
             bad_col.update(qty=1)
-        with self.assertRaises(ValueError):
-            bad_gt.select("*").all()
         with self.assertRaisesRegex(ValueError, "Unsupported operator"):
-            bad_in.select("*").all()
+            bad_between.select("*").all()
+        with self.assertRaisesRegex(ValueError, "Unsupported operator"):
+            bad_regex.select("*").all()
         with self.assertRaisesRegex(ValueError, "Unsupported operator"):
             bad_is.select("*").all()
         with self.assertRaises(TypeError):
@@ -662,7 +663,8 @@ class TestBIDBMS(unittest.TestCase):
             bolts._filters = ()  # type: ignore[misc]
         self.assertEqual(
             repr(bolts),
-            "Query(_table='items', _filters=(('name', '=', 'bolt'),), _select=None)",
+            "Query(_table='items', _filters=(('name', '=', 'bolt'),), "
+            "_select=None, _order_by=(), _limit=None, _offset=None)",
         )
 
     def test_update_rewrites_matching_rows_and_preserves_order_and_mode(
@@ -910,11 +912,13 @@ class TestBIDBMS(unittest.TestCase):
         )
         self.assertEqual(
             repr(names_only),
-            "Query(_table='items', _filters=(('qty', '=', 25),), _select=('name',))",
+            "Query(_table='items', _filters=(('qty', '=', 25),), "
+            "_select=('name',), _order_by=(), _limit=None, _offset=None)",
         )
         self.assertEqual(
             repr(all_cols),
-            "Query(_table='items', _filters=(('qty', '=', 25),), _select=('*',))",
+            "Query(_table='items', _filters=(('qty', '=', 25),), "
+            "_select=('*',), _order_by=(), _limit=None, _offset=None)",
         )
 
     def test_sql_formats_query_attributes_without_touching_disk(self) -> None:
@@ -1342,6 +1346,385 @@ class TestBIDBMS(unittest.TestCase):
             orders.select("*").all(),
             [{"id": 1, "item": "first"}, {"id": 3, "item": "after_crash"}],
         )
+
+    def _seed_items(self) -> None:
+        self.db.table("items").insert_many(
+            [
+                {"sku": "A1", "name": "Bolt (10mm)", "qty": 20},
+                {"sku": "A2", "name": "bolt (6mm)", "qty": 5},
+                {"sku": "B1", "name": "Nut", "qty": 30},
+                {"sku": "B2", "name": "Washer", "qty": 5},
+                {"sku": "C1", "name": "Screw.M4", "qty": 15},
+            ]
+        )
+
+    def test_where_comparison_set_and_like_operators(self) -> None:
+        self._seed_items()
+        items = self.db.table("items")
+
+        self.assertEqual(
+            [r["sku"] for r in items.where("qty", "!=", 5).select("sku").all()],
+            ["A1", "B1", "C1"],
+        )
+        self.assertEqual(
+            [r["sku"] for r in items.where("qty", "<", 15).select("sku").all()],
+            ["A2", "B2"],
+        )
+        self.assertEqual(
+            [r["sku"] for r in items.where("qty", "<=", 15).select("sku").all()],
+            ["A2", "B2", "C1"],
+        )
+        self.assertEqual(
+            [r["sku"] for r in items.where("qty", ">", 15).select("sku").all()],
+            ["A1", "B1"],
+        )
+        self.assertEqual(
+            [r["sku"] for r in items.where("qty", ">=", 15).select("sku").all()],
+            ["A1", "B1", "C1"],
+        )
+
+        # IN / NOT IN snapshot mutable lists and handle empty sets cleanly.
+        wanted = ["A1", "C1"]
+        q_in = items.where("sku", "in", wanted).select("sku")
+        wanted.append("B1")
+        self.assertEqual([r["sku"] for r in q_in.all()], ["A1", "C1"])
+        self.assertEqual(
+            [
+                r["sku"]
+                for r in items.where("qty", "not in", [5, 30])
+                .select("sku")
+                .all()
+            ],
+            ["A1", "C1"],
+        )
+        self.assertEqual(items.where("qty", "in", []).select("sku").all(), [])
+        self.assertEqual(
+            len(items.where("qty", "not in", []).select("sku").all()), 5
+        )
+
+        # LIKE is case-sensitive and escapes regex characters like '.' and '('.
+        self.assertEqual(
+            [
+                r["sku"]
+                for r in items.where("name", "like", "Bolt%")
+                .select("sku")
+                .all()
+            ],
+            ["A1"],
+        )
+        self.assertEqual(
+            [
+                r["sku"]
+                for r in items.where("name", "ilike", "bolt%")
+                .select("sku")
+                .all()
+            ],
+            ["A1", "A2"],
+        )
+        self.assertEqual(
+            [
+                r["sku"]
+                for r in items.where("name", "like", "Screw.M_")
+                .select("sku")
+                .all()
+            ],
+            ["C1"],
+        )
+        self.assertEqual(
+            items.where("name", "like", "ScrewXM4").select("sku").all(), []
+        )
+
+        # Uppercase operator names work the same as lowercase.
+        self.assertEqual(
+            [
+                r["sku"]
+                for r in items.where("sku", "IN", ["A1", "C1"])
+                .select("sku")
+                .all()
+            ],
+            ["A1", "C1"],
+        )
+        self.assertEqual(
+            [
+                r["sku"]
+                for r in items.where("name", "ILIKE", "bolt%")
+                .select("sku")
+                .all()
+            ],
+            ["A1", "A2"],
+        )
+
+        # New operators also work on update() and delete().
+        updated = items.where("qty", "<", 10).update(qty=10)
+        self.assertEqual(updated, 2)
+        deleted = items.where("name", "ilike", "%bolt%").delete()
+        self.assertEqual(deleted, 2)
+        self.assertEqual(items.count(), 3)
+
+    def test_where_operator_validation(self) -> None:
+        self._seed_items()
+        items = self.db.table("items")
+
+        with self.assertRaises(TypeError):
+            items.where("qty", "in", "10").select("*").all()
+        with self.assertRaises(TypeError):
+            items.where("qty", "in", [True]).select("*").all()
+        with self.assertRaises(TypeError):
+            items.where("qty", "not in", ["5"]).select("*").all()
+        with self.assertRaises(TypeError):
+            items.where("qty", "like", "5%").select("*").all()
+        with self.assertRaises(TypeError):
+            items.where("name", "ilike", 123).select("*").all()
+        with self.assertRaises(TypeError):
+            items.where("qty", ">=", True).select("*").all()
+        with self.assertRaises(TypeError):
+            items.where("qty", [], 5).select("*").all()  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            items.where(123, "=", 5).select("*").all()  # type: ignore[arg-type]
+
+    def test_order_by_limit_offset_and_first(self) -> None:
+        self._seed_items()
+        items = self.db.table("items")
+
+        # Sort by column not in select(): qty ascending, then sku descending.
+        ordered = (
+            items.order_by("qty", "asc")
+            .order_by("sku", "DESC")
+            .select("sku")
+            .all()
+        )
+        self.assertEqual(
+            [r["sku"] for r in ordered], ["B2", "A2", "C1", "A1", "B1"]
+        )
+
+        # Paging: offset + limit on sorted rows.
+        page = (
+            items.order_by("qty")
+            .order_by("sku")
+            .offset(1)
+            .limit(2)
+            .select("sku", "qty")
+            .all()
+        )
+        self.assertEqual(
+            page, [{"sku": "B2", "qty": 5}, {"sku": "C1", "qty": 15}]
+        )
+
+        # Edge cases: limit(0), offset past end, first().
+        self.assertEqual(items.limit(0).select("sku").all(), [])
+        self.assertEqual(items.offset(10).select("sku").all(), [])
+        self.assertEqual(
+            items.order_by("qty", "desc").select("sku").first(),
+            {"sku": "B1"},
+        )
+        self.assertIsNone(
+            items.where("qty", ">", 100).select("sku").first()
+        )
+        self.assertIsNone(items.limit(0).select("sku").first())
+        self.assertEqual(
+            items.order_by("qty", "desc").limit(5).select("sku").first(),
+            {"sku": "B1"},
+        )
+        self.assertEqual(
+            items.order_by("qty").order_by("sku").offset(2).select("sku").first(),
+            {"sku": "C1"},
+        )
+
+        # Lazy validation on order_by / limit / offset.
+        bad_dir = items.order_by("qty", "sideways").select("*")
+        bad_col = items.order_by("missing").select("*")
+        bad_lim = items.limit(-1).select("*")
+        bad_lim_bool = items.limit(True).select("*")
+        bad_off = items.offset(-2).select("*")
+        for q, exc in (
+            (bad_dir, ValueError),
+            (bad_col, ValueError),
+            (bad_lim, ValueError),
+            (bad_lim_bool, TypeError),
+            (bad_off, ValueError),
+        ):
+            with self.assertRaises(exc):
+                q.all()
+
+    def test_count_and_clause_guards(self) -> None:
+        self._seed_items()
+        items = self.db.table("items")
+
+        self.assertEqual(items.count(), 5)
+        self.assertEqual(items.where("qty", ">=", 15).count(), 3)
+        self.assertEqual(items.where("qty", ">", 100).count(), 0)
+
+        for bad in (
+            items.select("sku"),
+            items.order_by("qty"),
+            items.limit(2),
+            items.offset(1),
+        ):
+            with self.assertRaises(ValueError):
+                bad.count()
+            with self.assertRaises(ValueError):
+                bad.explain(count=True)
+            with self.assertRaises(ValueError):
+                bad.insert(sku="Z1", name="z", qty=1)
+            with self.assertRaises(ValueError):
+                bad.insert_many([{"sku": "Z1", "name": "z", "qty": 1}])
+            with self.assertRaises(ValueError):
+                bad.update_all(qty=1)
+            with self.assertRaises(ValueError):
+                bad.delete_all()
+
+        filtered = items.where("sku", "=", "A1")
+        for bad in (
+            filtered.order_by("qty"),
+            filtered.limit(1),
+            filtered.offset(1),
+        ):
+            with self.assertRaises(ValueError):
+                bad.update(qty=99)
+            with self.assertRaises(ValueError):
+                bad.delete()
+
+    def test_sql_formats_new_operators_and_clauses_lazily(self) -> None:
+        fresh = Path(self._tmp.name) / "no_disk"
+        db = BIDBMS(fresh)
+        q = (
+            db.table("books")
+            .where("year", ">=", 1990)
+            .where("author", "in", ["Murakami", "Ishiguro"])
+            .where("title", "ilike", "%the%")
+            .order_by("year", "asc")
+            .order_by("title", "desc")
+            .limit(2)
+            .offset(2)
+            .select("title", "author")
+        )
+        self.assertEqual(
+            q.sql(),
+            (
+                "SELECT title, author FROM books "
+                "WHERE year >= ? AND author IN (?, ?) AND title ILIKE ? "
+                "ORDER BY year ASC, title DESC LIMIT 2 OFFSET 2",
+                [1990, "Murakami", "Ishiguro", "%the%"],
+            ),
+        )
+        self.assertEqual(
+            db.table("books")
+            .where("year", "in", [])
+            .where("author", "not in", [])
+            .select("*")
+            .sql(),
+            ("SELECT * FROM books WHERE 1 = 0 AND 1 = 1", []),
+        )
+        self.assertEqual(
+            db.table("books")
+            .where("year", ">=", 1990)
+            .sql(count=True),
+            ("SELECT COUNT(*) FROM books WHERE year >= ?", [1990]),
+        )
+        with self.assertRaisesRegex(ValueError, "Unsupported operator"):
+            db.table("books").where("year", "between", (1, 2)).select("*").sql()
+        with self.assertRaises(TypeError):
+            db.table("books").where("year", [], 1).select("*").sql()  # type: ignore[arg-type]
+        self.assertFalse(fresh.exists())
+
+    def test_explain_plan_analyze_and_early_stop(self) -> None:
+        self._seed_items()
+        items = self.db.table("items")
+
+        # explain(analyze=False) does not open the table CSV file.
+        q_limit = items.where("qty", ">=", 15).limit(2).select("sku")
+        plan_text = q_limit.explain()
+        self.assertIn("Project (columns=sku)", plan_text)
+        self.assertIn("-> Limit (count=2)", plan_text)
+        self.assertIn("-> Filter (qty >= 15)", plan_text)
+        self.assertIn("-> Scan (table=items, columns=sku, qty)", plan_text)
+        self.assertNotIn("rows=", plan_text)
+
+        # explain(analyze=True) stops Scan early at row 3 (A1=20, A2=5, B1=30).
+        analyzed = q_limit.explain(analyze=True)
+        self.assertIn("Limit (count=2)  [rows=2,", analyzed)
+        self.assertIn("Filter (qty >= 15)  [rows=2, removed=1,", analyzed)
+        self.assertIn("Scan (table=items, columns=sku, qty)  [rows=3,", analyzed)
+        self.assertIn("bytes=", analyzed)
+
+        # Adding ORDER BY forces Scan to read all 5 rows and Sort to buffer 3.
+        q_sort = (
+            items.where("qty", ">=", 15)
+            .order_by("qty", "asc")
+            .offset(1)
+            .limit(1)
+            .select("sku")
+        )
+        analyzed_sort = q_sort.explain(analyze=True)
+        self.assertIn("Offset (skip=1)  [rows=1, skipped=1,", analyzed_sort)
+        self.assertIn("Sort (by=qty ASC)  [rows=2, buffered=3,", analyzed_sort)
+        self.assertIn("Filter (qty >= 15)  [rows=3, removed=2,", analyzed_sort)
+        self.assertIn("Scan (table=items, columns=sku, qty)  [rows=5,", analyzed_sort)
+
+        # explain(count=True, analyze=True) prunes unused columns.
+        analyzed_cnt = items.where("qty", ">=", 15).explain(
+            count=True, analyze=True
+        )
+        self.assertIn("Aggregate (COUNT(*))  [rows=1,", analyzed_cnt)
+        self.assertIn("Scan (table=items, columns=qty)  [rows=5,", analyzed_cnt)
+
+        analyzed_cnt_all = items.explain(count=True, analyze=True)
+        self.assertIn("Aggregate (COUNT(*))  [rows=1,", analyzed_cnt_all)
+        self.assertIn(
+            "Scan (table=items, columns=(none))  [rows=5,", analyzed_cnt_all
+        )
+
+    def test_executor_nodes_type_and_file_close_on_early_stop(self) -> None:
+        self._seed_items()
+        path = self.data_dir / "items.csv"
+        columns = {"sku": str, "name": str, "qty": int}
+        scan = executor.Scan(path, "items", columns, ("sku", "qty"))
+        plan = executor.Project(
+            executor.Limit(
+                executor.Filter(scan, (("qty", ">=", 15),)),
+                1,
+            ),
+            ("sku",),
+        )
+        self.assertIsInstance(plan, executor.Project)
+        rows = executor.execute_plan(plan)
+        self.assertEqual(rows, [{"sku": "A1"}])
+        self.assertIsNone(scan._file)
+        self.assertGreater(scan.bytes_read, 0)
+        # Re-opening closes any prior file handle cleanly.
+        scan.open()
+        first_handle = scan._file
+        self.assertIsNotNone(first_handle)
+        scan.open()
+        assert first_handle is not None
+        self.assertTrue(first_handle.closed)
+        scan.close()
+
+        # wrap_analyze works on any PlanNode subclass without type dispatch.
+        class TagNode(executor.PlanNode):
+            def __init__(self, child: executor.PlanNode) -> None:
+                self.child = child
+
+            def children(self) -> tuple[executor.PlanNode, ...]:
+                return (self.child,)
+
+            def set_children(
+                self, children: tuple[executor.PlanNode, ...]
+            ) -> None:
+                (self.child,) = children
+
+            def extra_stats(self) -> tuple[str, ...]:
+                return ("tag=ok",)
+
+            def next(self) -> executor.Row | None:
+                return self.child.next()
+
+        custom = executor.wrap_analyze(
+            TagNode(executor.Scan(path, "items", columns, ("sku",)))
+        )
+        self.assertEqual(len(executor.execute_plan(custom)), 5)
+        self.assertIn("TagNode  [rows=5, tag=ok,", executor.format_plan(custom))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,4 +1,4 @@
-"""Measure sequenced inserts, uniqueness checks, updates, and deletes at 1M rows."""
+"""Measure the query execution pipeline and write path at 1M rows."""
 
 from __future__ import annotations
 
@@ -62,6 +62,42 @@ def main() -> None:
             f"in {load_s:.3f} s ({size_before:,} bytes / "
             f"{size_before / 1_000_000:.2f} MB)"
         )
+
+        print("\n--- Query execution pipeline (1,000,000 rows) ---")
+        books = db.table("books")
+        base = books.where("year", ">=", 1990).where("lent_at", "=", "")
+
+        q_limit = base.limit(2).select("title", "author", "copy")
+        q_unsorted_offset = (
+            base.offset(250_000).limit(2).select("title", "author", "copy")
+        )
+        q_sort = (
+            base.order_by("year", "asc")
+            .limit(2)
+            .select("title", "author", "copy")
+        )
+        q_offset = (
+            base.order_by("year", "asc")
+            .offset(250_000)
+            .limit(2)
+            .select("title", "author", "copy")
+        )
+
+        print("\n1. Unsorted WHERE + LIMIT 2 (early stop):")
+        print(q_limit.explain(analyze=True))
+
+        print("\n2. Unsorted WHERE + OFFSET 250,000 + LIMIT 2 (walks skipped rows):")
+        print(q_unsorted_offset.explain(analyze=True))
+
+        print("\n3. Sorted WHERE + ORDER BY year ASC + LIMIT 2 (blocking):")
+        print(q_sort.explain(analyze=True))
+
+        print("\n4. Sorted deep OFFSET 250,000 + ORDER BY + LIMIT 2:")
+        print(q_offset.explain(analyze=True))
+
+        print("\n5. Aggregate COUNT(*) with WHERE (blocking, O(1) memory):")
+        print(base.explain(count=True, analyze=True))
+        print("\n--- Write path (1,000,000 rows) ---")
 
         insert_times: list[float] = []
         for run in range(RUNS):
