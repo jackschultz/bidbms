@@ -1,4 +1,4 @@
-"""A minimal CSV-backed database engine with keys, sequences, and a query planner."""
+"""A CSV-backed database engine with strict types, keys, sequences, and a planner."""
 
 from __future__ import annotations
 
@@ -18,6 +18,8 @@ from .executor import (
     PATTERN_OPERATORS,
     SET_OPERATORS,
     PlanNode,
+    Predicate,
+    Row,
     build_count_plan,
     build_plan,
     execute_plan,
@@ -28,35 +30,42 @@ from .executor import (
     validate_filters,
     wrap_analyze,
 )
+from .types import (
+    TYPES,
+    CellValue,
+    ColumnType,
+    resolve_type,
+    validate_value,
+)
 
-TYPES: dict[str, type] = {"int": int, "str": str}
 # Lowercase letters, digits and underscores, starting with a letter.
 NAME = re.compile(r"[a-z][a-z0-9_]*")
 STRUCTURE = "_structure"
-STRUCTURE_COLUMNS: dict[str, type] = {
-    "table": str,
-    "column": str,
-    "type": str,
-    "default": str,
+STRUCTURE_COLUMNS: dict[str, ColumnType] = {
+    "table": TYPES["text"],
+    "column": TYPES["text"],
+    "type": TYPES["text"],
+    "default": TYPES["text"],
 }
-# A column default is empty (no default), nextval(<sequence>), an int
-# literal, or a SQL single-quoted string literal ('' for empty string).
+# A column default is empty (no default), nextval(<sequence>), a SQL
+# single-quoted string literal for text columns ('' for empty string), or
+# the type's canonical CSV value for all other types.
 NEXTVAL = re.compile(r"nextval\(([a-z][a-z0-9_]*)\)")
 # One row per column of each key: a table's primary key is constraint 1,
 # kind "primary", and each unique rule after it is kind "unique".
 KEYS = "_keys"
-KEYS_COLUMNS: dict[str, type] = {
-    "table": str,
-    "constraint": int,
-    "kind": str,
-    "position": int,
-    "column": str,
+KEYS_COLUMNS: dict[str, ColumnType] = {
+    "table": TYPES["text"],
+    "constraint": TYPES["int"],
+    "kind": TYPES["text"],
+    "position": TYPES["int"],
+    "column": TYPES["text"],
 }
 SEQUENCES = "_sequences"
-SEQUENCE_COLUMNS: dict[str, type] = {
-    "name": str,
-    "last_value": int,
-    "is_called": str,
+SEQUENCE_COLUMNS: dict[str, ColumnType] = {
+    "name": TYPES["text"],
+    "last_value": TYPES["int"],
+    "is_called": TYPES["bool"],
 }
 
 
@@ -66,13 +75,13 @@ class IntegrityError(ValueError):
 
 @dataclass(frozen=True)
 class _TableSchema:
-    columns: dict[str, type]
+    columns: dict[str, ColumnType]
     primary_key: tuple[str, ...]
     unique: tuple[tuple[str, ...], ...] = ()
     # Column name -> sequence name for nextval(<sequence>) defaults.
     sequence_defaults: dict[str, str] = field(default_factory=dict)
-    # Column name -> static int or str default value.
-    static_defaults: dict[str, str | int] = field(default_factory=dict)
+    # Column name -> validated static default value.
+    static_defaults: dict[str, CellValue] = field(default_factory=dict)
 
 
 SYSTEM_TABLES: dict[str, _TableSchema] = {
@@ -93,12 +102,12 @@ SYSTEM_TABLES: dict[str, _TableSchema] = {
 
 
 def _validate_name(kind: str, name: str) -> None:
-    if not NAME.fullmatch(name) or keyword.iskeyword(name):
+    if not isinstance(name, str) or not NAME.fullmatch(name) or keyword.iskeyword(name):
         raise ValueError(f"Bad {kind} name: {name}")
 
 
 def _normalize_key(
-    kind: str, cols: str | tuple[str, ...], columns: dict[str, type]
+    kind: str, cols: str | tuple[str, ...], columns: dict[str, ColumnType]
 ) -> tuple[str, ...]:
     if isinstance(cols, str):
         key = (cols,)
@@ -123,7 +132,7 @@ def _normalize_key(
 
 def _normalize_unique(
     unique: list[str | tuple[str, ...]] | None,
-    columns: dict[str, type],
+    columns: dict[str, ColumnType],
 ) -> tuple[tuple[str, ...], ...]:
     if unique is None:
         return ()
@@ -136,9 +145,9 @@ def _normalize_unique(
 
 
 def _normalize_defaults(
-    defaults: dict[str, Sequence | int | str] | None,
-    columns: dict[str, type],
-) -> tuple[dict[str, str], dict[str, str | int]]:
+    defaults: dict[str, Sequence | CellValue] | None,
+    columns: dict[str, ColumnType],
+) -> tuple[dict[str, str], dict[str, CellValue]]:
     if defaults is None:
         return {}, {}
     if not isinstance(defaults, dict):
@@ -147,70 +156,72 @@ def _normalize_defaults(
             "e.g. defaults={'id': db.sequence('item_numbers'), 'copy': 1}"
         )
     seq_defaults: dict[str, str] = {}
-    static_defaults: dict[str, str | int] = {}
+    static_defaults: dict[str, CellValue] = {}
     for col, val in defaults.items():
         if col not in columns:
             raise ValueError(f"Unknown column in defaults: {col}")
+        col_type = columns[col]
         if isinstance(val, Sequence):
-            if columns[col] is not int:
+            if col_type.name != "int":
                 raise TypeError(
                     f"A sequence default needs an int column: {col}"
                 )
             seq_defaults[col] = val._name
-        elif type(val) is columns[col]:
-            static_defaults[col] = val
-        elif columns[col] is int:
-            raise TypeError(f"Default for {col} must be int or Sequence")
         else:
-            raise TypeError(f"Default for {col} must be str")
+            static_defaults[col] = validate_value(col, col_type, val)
     return seq_defaults, static_defaults
 
 
 def _format_default(
     seq_defaults: dict[str, str],
-    static_defaults: dict[str, str | int],
+    static_defaults: dict[str, CellValue],
+    columns: dict[str, ColumnType],
     col: str,
 ) -> str:
     if col in seq_defaults:
         return f"nextval({seq_defaults[col]})"
     if col in static_defaults:
         val = static_defaults[col]
-        if type(val) is int:
-            return str(val)
-        return "'" + val.replace("'", "''") + "'"
+        col_type = columns[col]
+        if col_type.name == "text":
+            assert isinstance(val, str)
+            return "'" + val.replace("'", "''") + "'"
+        return col_type.to_csv(val)
     return ""
 
 
 def _parse_default(
-    raw: str, col_type: type
-) -> tuple[str | None, str | int | None]:
+    raw: str, col_type: ColumnType
+) -> tuple[str | None, CellValue | None]:
     if raw == "":
         return None, None
     match = NEXTVAL.fullmatch(raw)
     if match is not None:
-        if col_type is not int:
+        if col_type.name != "int":
             raise ValueError(f"Unsupported default: {raw}")
         return match.group(1), None
-    if col_type is int:
-        try:
-            return None, int(raw)
-        except ValueError as exc:
-            raise ValueError(f"Unsupported default: {raw}") from exc
-    if len(raw) >= 2 and raw.startswith("'") and raw.endswith("'"):
-        inner = raw[1:-1]
-        if "'" not in inner.replace("''", ""):
-            return None, inner.replace("''", "'")
-    raise ValueError(f"Unsupported default: {raw}")
+    if col_type.name == "text":
+        if len(raw) >= 2 and raw.startswith("'") and raw.endswith("'"):
+            inner = raw[1:-1]
+            if "'" not in inner.replace("''", ""):
+                return None, inner.replace("''", "'")
+        raise ValueError(f"Unsupported default: {raw}")
+    try:
+        return None, col_type.from_csv(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Unsupported default: {raw}") from exc
 
 
-def _key_values(
-    row: dict[str, str | int], cols: tuple[str, ...]
-) -> tuple[str | int, ...]:
+def _encode_row(columns: dict[str, ColumnType], row: Row) -> list[str]:
+    return [col_type.to_csv(row[col]) for col, col_type in columns.items()]
+
+
+def _key_values(row: Row, cols: tuple[str, ...]) -> tuple[CellValue, ...]:
     return tuple(row[col] for col in cols)
 
 
 def _format_key(
-    cols: tuple[str, ...], values: tuple[str | int, ...]
+    cols: tuple[str, ...], values: tuple[CellValue, ...]
 ) -> str:
     return ", ".join(f"{col}={val!r}" for col, val in zip(cols, values))
 
@@ -231,6 +242,7 @@ class Sequence:
         """
         last_value, is_called = self._db._read_sequence(self._name)
         value = last_value + 1 if is_called else last_value
+        TYPES["int"].validate(value)
         self._db._write_sequence(self._name, value, True)
         return value
 
@@ -245,8 +257,7 @@ class Sequence:
 
     def set(self, value: int) -> None:
         """Set the sequence's last_value (next() will return value + 1)."""
-        if type(value) is not int:
-            raise TypeError("set() takes an int")
+        TYPES["int"].validate(value)
         self._db._read_sequence(self._name)
         self._db._write_sequence(self._name, value, True)
 
@@ -307,7 +318,7 @@ class Query:
         return tuple(normalized)
 
     def _validate_order_by(
-        self, columns: dict[str, type]
+        self, columns: dict[str, ColumnType]
     ) -> tuple[tuple[str, str], ...]:
         normalized = self._validate_order_by_shape()
         for col, _ in normalized:
@@ -324,7 +335,7 @@ class Query:
             raise ValueError(f"{name}() requires a non-negative int")
         return value
 
-    def sql(self, *, count: bool = False) -> tuple[str, list[str | int]]:
+    def sql(self, *, count: bool = False) -> tuple[str, list[Any]]:
         """Format this query as a SELECT and its parameters, for reading.
 
         Like .all(), it needs .select(...) unless count=True. Nothing runs
@@ -345,7 +356,7 @@ class Query:
             offset_val = self._validate_bound("offset", self._offset)
             parts = [f"SELECT {cols} FROM {self._table}"]
 
-        params: list[str | int] = []
+        params: list[Any] = []
         if self._filters:
             clauses: list[str] = []
             for col, raw_op, val in self._filters:
@@ -409,7 +420,7 @@ class Query:
         return self._select
 
     def _resolve_select(
-        self, columns: dict[str, type], method: str = "all"
+        self, columns: dict[str, ColumnType], method: str = "all"
     ) -> tuple[str, ...]:
         selected = self._require_select(method)
         if selected == ("*",):
@@ -423,8 +434,10 @@ class Query:
             seen.add(col)
         return selected
 
-    def _validate_filters(self, columns: dict[str, type]) -> None:
-        validate_filters(columns, self._filters)
+    def _validate_filters(
+        self, columns: dict[str, ColumnType]
+    ) -> tuple[Predicate, ...]:
+        return validate_filters(columns, self._filters)
 
     def _require_mutable(self) -> None:
         if self._table in SYSTEM_TABLES:
@@ -443,25 +456,26 @@ class Query:
             raise ValueError(f"{method}() cannot be used with .offset(...)")
 
     def _validate_update_values(
-        self, schema: _TableSchema, values: dict[str, str | int]
-    ) -> tuple[tuple[str, tuple[str, ...]], ...]:
-        self._db._validate(schema.columns, values)
+        self, schema: _TableSchema, values: dict[str, Any]
+    ) -> tuple[dict[str, CellValue], tuple[tuple[str, tuple[str, ...]], ...]]:
+        normalized = self._db._validate(schema.columns, values)
         all_keys = (
             ("primary key", schema.primary_key),
             *(("unique key", cols) for cols in schema.unique),
         )
-        return tuple(
+        key_checks = tuple(
             (label, cols)
             for label, cols in all_keys
-            if any(col in values for col in cols)
+            if any(col in normalized for col in cols)
         )
+        return normalized, key_checks
 
     def _plan_read(
         self, method: str, *, limit_override: int | None = None
     ) -> PlanNode:
         schema = self._resolve()
         selected = self._resolve_select(schema.columns, method)
-        self._validate_filters(schema.columns)
+        filters = self._validate_filters(schema.columns)
         order_terms = self._validate_order_by(schema.columns)
         limit_val = self._validate_bound("limit", self._limit)
         offset_val = self._validate_bound("offset", self._offset)
@@ -476,7 +490,7 @@ class Query:
             table=self._table,
             columns=schema.columns,
             selected=selected,
-            filters=self._filters,
+            filters=filters,
             order_by=order_terms,
             offset=offset_val,
             limit=limit_val,
@@ -485,15 +499,15 @@ class Query:
     def _plan_count(self, method: str) -> PlanNode:
         self._require_no_read_clauses(method)
         schema = self._resolve()
-        self._validate_filters(schema.columns)
+        filters = self._validate_filters(schema.columns)
         return build_count_plan(
             path=self._table_path(),
             table=self._table,
             columns=schema.columns,
-            filters=self._filters,
+            filters=filters,
         )
 
-    def insert(self, /, **values: str | int) -> dict[str, str | int]:
+    def insert(self, /, **values: Any) -> Row:
         self._require_mutable()
         self._require_no_read_clauses("insert")
         if self._filters:
@@ -505,12 +519,10 @@ class Query:
             self._table_path(), "a", newline="", encoding="utf-8"
         ) as f:
             writer = csv.writer(f, lineterminator="\n")
-            writer.writerow(row.values())
+            writer.writerow(_encode_row(schema.columns, row))
         return row
 
-    def insert_many(
-        self, rows: Iterable[dict[str, str | int]]
-    ) -> int:
+    def insert_many(self, rows: Iterable[dict[str, Any]]) -> int:
         self._require_mutable()
         self._require_no_read_clauses("insert_many")
         if self._filters:
@@ -520,7 +532,7 @@ class Query:
         if isinstance(rows, (str, bytes, dict)):
             raise TypeError("rows must be an iterable of row dicts")
         schema = self._resolve()
-        prepared: list[dict[str, str | int]] = []
+        prepared: list[Row] = []
         for raw in rows:
             if not isinstance(raw, dict):
                 raise TypeError("Each row must be a dict")
@@ -534,14 +546,16 @@ class Query:
             self._table_path(), "a", newline="", encoding="utf-8"
         ) as f:
             writer = csv.writer(f, lineterminator="\n")
-            writer.writerows(row.values() for row in prepared)
+            writer.writerows(
+                _encode_row(schema.columns, row) for row in prepared
+            )
         return len(prepared)
 
-    def all(self) -> list[dict[str, str | int]]:
+    def all(self) -> list[Row]:
         plan = self._plan_read("all")
         return execute_plan(plan)
 
-    def first(self) -> dict[str, str | int] | None:
+    def first(self) -> Row | None:
         """Return the first row produced by the plan (LIMIT 1), or None."""
         plan = self._plan_read("first", limit_override=1)
         rows = execute_plan(plan)
@@ -550,7 +564,9 @@ class Query:
     def count(self) -> int:
         plan = self._plan_count("count")
         [row] = execute_plan(plan)
-        return int(row["count"])
+        count = row["count"]
+        assert isinstance(count, int)
+        return count
 
     def explain(
         self, *, analyze: bool = False, count: bool = False
@@ -570,7 +586,7 @@ class Query:
             execute_plan(plan)
         return format_plan(plan)
 
-    def update(self, /, **values: str | int) -> int:
+    def update(self, /, **values: Any) -> int:
         self._require_mutable()
         self._require_no_read_clauses("update")
         if not self._filters:
@@ -581,19 +597,19 @@ class Query:
         if not values:
             raise ValueError("update() requires at least one column value")
         schema = self._resolve()
-        self._validate_filters(schema.columns)
-        checks = prepare_checks(self._filters)
-        key_checks = self._validate_update_values(schema, values)
+        filters = self._validate_filters(schema.columns)
+        checks = prepare_checks(filters)
+        normalized, key_checks = self._validate_update_values(schema, values)
         return self._db._rewrite(
             self._table,
             self._table_path(),
             schema.columns,
             lambda row: row_matches(row, checks),
-            values,
+            normalized,
             key_checks,
         )
 
-    def update_all(self, /, **values: str | int) -> int:
+    def update_all(self, /, **values: Any) -> int:
         self._require_mutable()
         self._require_no_read_clauses("update_all")
         if self._filters:
@@ -606,13 +622,13 @@ class Query:
                 "update_all() requires at least one column value"
             )
         schema = self._resolve()
-        key_checks = self._validate_update_values(schema, values)
+        normalized, key_checks = self._validate_update_values(schema, values)
         return self._db._rewrite(
             self._table,
             self._table_path(),
             schema.columns,
             lambda _row: True,
-            values,
+            normalized,
             key_checks,
         )
 
@@ -625,8 +641,8 @@ class Query:
                 "use .delete_all() to delete every row"
             )
         schema = self._resolve()
-        self._validate_filters(schema.columns)
-        checks = prepare_checks(self._filters)
+        filters = self._validate_filters(schema.columns)
+        checks = prepare_checks(filters)
         return self._db._rewrite(
             self._table,
             self._table_path(),
@@ -658,37 +674,45 @@ class BIDBMS:
         self.data_dir = Path(data_dir)
 
     def _load_schemas(self) -> dict[str, _TableSchema]:
-        columns: dict[str, dict[str, type]] = {}
+        columns: dict[str, dict[str, ColumnType]] = {}
         seq_defaults: dict[str, dict[str, str]] = {}
-        static_defaults: dict[str, dict[str, str | int]] = {}
+        static_defaults: dict[str, dict[str, CellValue]] = {}
         for row in self._scan(
             self.data_dir / f"{STRUCTURE}.csv", STRUCTURE_COLUMNS
         ):
-            if row["type"] not in TYPES:
-                raise ValueError(f"Unsupported type: {row['type']}")
-            col_type = TYPES[row["type"]]
-            table_columns = columns.setdefault(row["table"], {})
-            table_columns[row["column"]] = col_type
-            seq_name, static_val = _parse_default(row["default"], col_type)
+            table_name = row["table"]
+            col_name = row["column"]
+            type_name = row["type"]
+            default_raw = row["default"]
+            assert isinstance(table_name, str)
+            assert isinstance(col_name, str)
+            assert isinstance(type_name, str)
+            assert isinstance(default_raw, str)
+            col_type = resolve_type(type_name)
+            table_columns = columns.setdefault(table_name, {})
+            table_columns[col_name] = col_type
+            seq_name, static_val = _parse_default(default_raw, col_type)
             if seq_name is not None:
-                seq_defaults.setdefault(row["table"], {})[row["column"]] = (
-                    seq_name
-                )
+                seq_defaults.setdefault(table_name, {})[col_name] = seq_name
             elif static_val is not None:
-                static_defaults.setdefault(row["table"], {})[
-                    row["column"]
-                ] = static_val
-        constraints: dict[str, dict[int, list[dict[str, str | int]]]] = {}
+                static_defaults.setdefault(table_name, {})[col_name] = (
+                    static_val
+                )
+        constraints: dict[str, dict[int, list[Row]]] = {}
         for row in self._scan(self.data_dir / f"{KEYS}.csv", KEYS_COLUMNS):
-            table_constraints = constraints.setdefault(row["table"], {})
-            table_constraints.setdefault(row["constraint"], []).append(row)
+            table_name = row["table"]
+            constraint_num = row["constraint"]
+            assert isinstance(table_name, str)
+            assert isinstance(constraint_num, int)
+            table_constraints = constraints.setdefault(table_name, {})
+            table_constraints.setdefault(constraint_num, []).append(row)
         schemas = dict(SYSTEM_TABLES)
         for table, cols in columns.items():
             primary_key: tuple[str, ...] = ()
             unique: list[tuple[str, ...]] = []
             for _, key_rows in sorted(constraints[table].items()):
                 key_rows.sort(key=lambda r: r["position"])
-                key = tuple(r["column"] for r in key_rows)
+                key = tuple(str(r["column"]) for r in key_rows)
                 if key_rows[0]["kind"] == "primary":
                     primary_key = key
                 else:
@@ -703,35 +727,34 @@ class BIDBMS:
         return schemas
 
     def _validate(
-        self, columns: dict[str, type], values: dict
-    ) -> None:
+        self, columns: dict[str, ColumnType], values: dict[str, Any]
+    ) -> dict[str, CellValue]:
+        normalized: dict[str, CellValue] = {}
         for col, val in values.items():
             if col not in columns:
                 raise ValueError(f"Unknown column: {col}")
-            if type(val) is not columns[col]:
-                raise TypeError(
-                    f"{col} must be {columns[col].__name__}"
-                )
+            normalized[col] = validate_value(col, columns[col], val)
+        return normalized
 
     def _prepare_row(
         self,
         schema: _TableSchema,
-        values: dict[str, str | int],
-    ) -> dict[str, str | int]:
-        self._validate(schema.columns, values)
+        values: dict[str, Any],
+    ) -> Row:
+        normalized = self._validate(schema.columns, values)
         missing = [
             c
             for c in schema.columns
-            if c not in values
+            if c not in normalized
             and c not in schema.sequence_defaults
             and c not in schema.static_defaults
         ]
         if missing:
             raise ValueError(f"Missing columns: {missing}")
-        row: dict[str, str | int] = {}
+        row: Row = {}
         for col in schema.columns:
-            if col in values:
-                row[col] = values[col]
+            if col in normalized:
+                row[col] = normalized[col]
             elif col in schema.static_defaults:
                 row[col] = schema.static_defaults[col]
         return row
@@ -740,8 +763,8 @@ class BIDBMS:
         self,
         path: Path,
         schema: _TableSchema,
-        rows: list[dict[str, str | int]],
-    ) -> list[dict[str, str | int]]:
+        rows: list[Row],
+    ) -> list[Row]:
         """Check the new rows' keys and fill sequence defaults, reading the
         table once, then return the rows in column order.
 
@@ -758,7 +781,7 @@ class BIDBMS:
         ]
         # Keys whose columns are all given (including static defaults). A key
         # containing a sequence-filled column is unique by how filling picks.
-        incoming: list[set[tuple[str | int, ...]]] = [set() for _ in checks]
+        incoming: list[set[tuple[CellValue, ...]]] = [set() for _ in checks]
         for row in rows:
             for idx, (label, cols) in enumerate(checks):
                 if not all(col in row for col in cols):
@@ -783,7 +806,9 @@ class BIDBMS:
                 counters[seq] = last_value + 1 if is_called else last_value
         # Numbers a default must skip: those supplied in this batch, and,
         # from the read below, those the table holds at or above the candidate.
-        taken = {col: {r[col] for r in rows if col in r} for col in to_fill}
+        taken: dict[str, set[int]] = {
+            col: {int(r[col]) for r in rows if col in r} for col in to_fill
+        }
 
         thresholds = [
             (col, counters[schema.sequence_defaults[col]]) for col in to_fill
@@ -799,11 +824,13 @@ class BIDBMS:
                             f"Duplicate {label}: {_format_key(cols, key)}"
                         )
                 for col, candidate in thresholds:
-                    if existing[col] >= candidate:
-                        taken[col].add(existing[col])
+                    existing_val = existing[col]
+                    assert isinstance(existing_val, int)
+                    if existing_val >= candidate:
+                        taken[col].add(existing_val)
 
         last_assigned: dict[str, int] = {}
-        filled: list[dict[str, str | int]] = []
+        filled: list[Row] = []
         for row in rows:
             row = dict(row)
             for col in to_fill:
@@ -813,6 +840,7 @@ class BIDBMS:
                 value = counters[seq]
                 while value in taken[col]:
                     value += 1
+                TYPES["int"].validate(value)
                 row[col] = value
                 taken[col].add(value)
                 last_assigned[seq] = value
@@ -827,11 +855,11 @@ class BIDBMS:
             self.data_dir / f"{SEQUENCES}.csv", SEQUENCE_COLUMNS
         ):
             if row["name"] == name:
-                if row["is_called"] not in ("true", "false"):
-                    raise ValueError(
-                        f"Bad is_called for sequence {name}: {row['is_called']}"
-                    )
-                return row["last_value"], row["is_called"] == "true"
+                last_value = row["last_value"]
+                is_called = row["is_called"]
+                assert isinstance(last_value, int)
+                assert isinstance(is_called, bool)
+                return last_value, is_called
         raise ValueError(f"Unknown sequence: {name}")
 
     def _write_sequence(
@@ -844,13 +872,14 @@ class BIDBMS:
             lambda row: row["name"] == name,
             {
                 "last_value": last_value,
-                "is_called": "true" if is_called else "false",
+                "is_called": is_called,
             },
         )
 
     def _scan(
-        self, path: Path, columns: dict[str, type]
-    ) -> Iterator[dict[str, str | int]]:
+        self, path: Path, columns: dict[str, ColumnType]
+    ) -> Iterator[Row]:
+        parsers = tuple((col, col_type.from_csv) for col, col_type in columns.items())
         with open(path, newline="", encoding="utf-8") as f:
             reader = csv.DictReader(f)
             if reader.fieldnames != list(columns):
@@ -859,20 +888,20 @@ class BIDBMS:
                     f"does not match structure {list(columns)}"
                 )
             for row in reader:
-                yield {c: columns[c](row[c]) for c in columns}
+                yield {col: parse(row[col]) for col, parse in parsers}
 
     def _rewrite(
         self,
         table: str,
         path: Path,
-        columns: dict[str, type],
-        matches: Callable[[dict[str, str | int]], bool],
-        updates: dict[str, str | int] | None = None,
+        columns: dict[str, ColumnType],
+        matches: Callable[[Row], bool],
+        updates: dict[str, CellValue] | None = None,
         key_checks: tuple[tuple[str, tuple[str, ...]], ...] = (),
     ) -> int:
         tmp_path: Path | None = None
         count = 0
-        seen: list[set[tuple[str | int, ...]]] = [set() for _ in key_checks]
+        seen: list[set[tuple[CellValue, ...]]] = [set() for _ in key_checks]
         try:
             with tempfile.NamedTemporaryFile(
                 "w",
@@ -900,7 +929,7 @@ class BIDBMS:
                                 f"{_format_key(cols, key)}"
                             )
                         seen[idx].add(key)
-                    writer.writerow(row.values())
+                    writer.writerow(_encode_row(columns, row))
                 out.flush()
             shutil.copymode(path, tmp_path)
             os.replace(tmp_path, path)
@@ -927,14 +956,15 @@ class BIDBMS:
 
     def create_sequence(self, name: str, *, start: int = 1) -> Sequence:
         _validate_name("sequence", name)
-        if type(start) is not int:
-            raise TypeError("start must be int")
+        TYPES["int"].validate(start)
         self._ensure_catalog()
         path = self.data_dir / f"{SEQUENCES}.csv"
         if any(row["name"] == name for row in self._scan(path, SEQUENCE_COLUMNS)):
             raise ValueError(f"Sequence already exists: {name}")
         with open(path, "a", newline="", encoding="utf-8") as f:
-            csv.writer(f, lineterminator="\n").writerow([name, start, "false"])
+            csv.writer(f, lineterminator="\n").writerow(
+                [name, TYPES["int"].to_csv(start), TYPES["bool"].to_csv(False)]
+            )
         return Sequence(self, name)
 
     def sequence(self, name: str) -> Sequence:
@@ -943,24 +973,22 @@ class BIDBMS:
     def create_table(
         self,
         table: str,
-        columns: dict[str, type],
+        columns: dict[str, str],
         *,
         primary_key: str | tuple[str, ...],
         unique: list[str | tuple[str, ...]] | None = None,
-        defaults: dict[str, Sequence | int | str] | None = None,
+        defaults: dict[str, Sequence | CellValue] | None = None,
     ) -> None:
         _validate_name("table", table)
         if not columns:
             raise ValueError("A table needs at least one column")
-        for col, col_type in columns.items():
+        resolved: dict[str, ColumnType] = {}
+        for col, type_name in columns.items():
             _validate_name("column", col)
-            if col_type not in TYPES.values():
-                raise ValueError(
-                    f"Unsupported type for {col}: {col_type}"
-                )
-        pk_cols = _normalize_key("primary_key", primary_key, columns)
-        unique_cols = _normalize_unique(unique, columns)
-        seq_defaults, static_defaults = _normalize_defaults(defaults, columns)
+            resolved[col] = resolve_type(type_name, col=col)
+        pk_cols = _normalize_key("primary_key", primary_key, resolved)
+        unique_cols = _normalize_unique(unique, resolved)
+        seq_defaults, static_defaults = _normalize_defaults(defaults, resolved)
         # A primary key filled from a sequence is unique because of the
         # sequence, so it says nothing about whether the data repeats.
         filled_pk = len(pk_cols) == 1 and pk_cols[0] in seq_defaults
@@ -986,13 +1014,15 @@ class BIDBMS:
                 raise ValueError(f"Unknown sequence: {name}")
         path = self.data_dir / f"{table}.csv"
         with open(path, "x", newline="", encoding="utf-8") as f:
-            csv.writer(f, lineterminator="\n").writerow(columns)
+            csv.writer(f, lineterminator="\n").writerow(resolved)
         structure = self.data_dir / f"{STRUCTURE}.csv"
         with open(structure, "a", newline="", encoding="utf-8") as f:
             writer = csv.writer(f, lineterminator="\n")
-            for col, col_type in columns.items():
-                default = _format_default(seq_defaults, static_defaults, col)
-                writer.writerow([table, col, col_type.__name__, default])
+            for col, col_type in resolved.items():
+                default = _format_default(
+                    seq_defaults, static_defaults, resolved, col
+                )
+                writer.writerow([table, col, col_type.name, default])
         table_keys = [
             ("primary", pk_cols),
             *(("unique", cols) for cols in unique_cols),

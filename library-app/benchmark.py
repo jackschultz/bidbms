@@ -6,6 +6,8 @@ import csv
 import platform
 import tempfile
 import time
+from datetime import UTC, date, datetime
+from decimal import Decimal
 from pathlib import Path
 
 from bidbms import BIDBMS, IntegrityError
@@ -29,24 +31,45 @@ def main() -> None:
         db.create_table(
             "books",
             {
-                "id": int,
-                "title": str,
-                "author": str,
-                "year": int,
-                "copy": int,
-                "lent_at": str,
+                "id": "int",
+                "title": "text",
+                "author": "text",
+                "year": "int",
+                "copy": "int",
+                "hardcover": "bool",
+                "rating": "decimal",
+                "acquired_on": "date",
+                "added_at": "instant",
+                "lent_at": "text",
             },
             primary_key="id",
             unique=[("title", "author", "copy")],
             defaults={"id": item_numbers, "copy": 1, "lent_at": ""},
         )
+        parsed_seed = [
+            {
+                "title": row["title"],
+                "author": row["author"],
+                "year": int(row["year"]),
+                "hardcover": row["hardcover"] == "true",
+                "rating": Decimal(row["rating"]),
+                "acquired_on": date.fromisoformat(row["acquired_on"]),
+                "added_at": datetime.fromisoformat(row["added_at"]),
+                "lent_at": row["lent_at"],
+            }
+            for row in seed
+        ]
         rows = (
             {
-                "title": f"{seed[i % len(seed)]['title']} #{i + 1}",
-                "author": seed[i % len(seed)]["author"],
-                "year": int(seed[i % len(seed)]["year"]),
+                "title": f"{parsed_seed[i % len(parsed_seed)]['title']} #{i + 1}",
+                "author": parsed_seed[i % len(parsed_seed)]["author"],
+                "year": parsed_seed[i % len(parsed_seed)]["year"],
                 "copy": 1,
-                "lent_at": seed[i % len(seed)]["lent_at"],
+                "hardcover": parsed_seed[i % len(parsed_seed)]["hardcover"],
+                "rating": parsed_seed[i % len(parsed_seed)]["rating"],
+                "acquired_on": parsed_seed[i % len(parsed_seed)]["acquired_on"],
+                "added_at": parsed_seed[i % len(parsed_seed)]["added_at"],
+                "lent_at": parsed_seed[i % len(parsed_seed)]["lent_at"],
             }
             for i in range(ROW_COUNT)
         )
@@ -99,6 +122,8 @@ def main() -> None:
         print(base.explain(count=True, analyze=True))
         print("\n--- Write path (1,000,000 rows) ---")
 
+        bench_date = date(2026, 12, 1)
+        bench_instant = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
         insert_times: list[float] = []
         for run in range(RUNS):
             t0 = time.perf_counter()
@@ -107,6 +132,10 @@ def main() -> None:
                 author="Benchmark Author",
                 year=2026,
                 copy=1,
+                hardcover=True,
+                rating=Decimal("4.50"),
+                acquired_on=bench_date,
+                added_at=bench_instant,
                 lent_at="",
             )
             insert_times.append(time.perf_counter() - t0)
@@ -128,6 +157,10 @@ def main() -> None:
                     author="Larry McMurtry",
                     year=1985,
                     copy=1,
+                    hardcover=True,
+                    rating=Decimal("4.95"),
+                    acquired_on=bench_date,
+                    added_at=bench_instant,
                     lent_at="",
                 )
             except IntegrityError:
@@ -149,6 +182,10 @@ def main() -> None:
                 "author": "Batch Author",
                 "year": 2026,
                 "copy": 1,
+                "hardcover": False,
+                "rating": Decimal("4.25"),
+                "acquired_on": bench_date,
+                "added_at": bench_instant,
                 "lent_at": "",
             }
             for i in range(BATCH_SIZE)

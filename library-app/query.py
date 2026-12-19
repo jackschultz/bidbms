@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+from decimal import Decimal
 
 from bidbms import BIDBMS
 
@@ -10,17 +11,33 @@ books = db.table("books")
 murakami = (
     books.where("author", "=", "Haruki Murakami")
     .order_by("year")
-    .select("title", "year", "lent_at")
+    .select("title", "year", "rating", "lent_at")
     .all()
 )
 for book in murakami:
     if not book["lent_at"]:
-        print(f"At home: {book['title']} ({book['year']})")
+        print(f"At home: {book['title']} ({book['year']}, rating {book['rating']})")
     else:
-        due = date.fromisoformat(book["lent_at"]) + timedelta(
-            days=LOAN_DAYS
+        due = date.fromisoformat(book["lent_at"]) + timedelta(days=LOAN_DAYS)
+        print(
+            f"Lent out: {book['title']} "
+            f"(rating {book['rating']}, due {due})"
         )
-        print(f"Lent out: {book['title']} (due {due})")
+
+top_hardcovers = (
+    books.where("hardcover", "=", True)
+    .where("rating", ">=", Decimal("4.50"))
+    .order_by("rating", "desc")
+    .order_by("acquired_on", "asc")
+    .select("title", "rating", "acquired_on")
+    .all()
+)
+print("\nTop-rated hardcovers (rating >= 4.50):")
+for book in top_hardcovers:
+    print(
+        f"  - {book['title']} ({book['rating']}, "
+        f"acquired {book['acquired_on']})"
+    )
 
 recent_available = (
     books.where("year", ">=", 1990).where("lent_at", "=", "")

@@ -5,10 +5,12 @@ from __future__ import annotations
 import tempfile
 import unittest
 from dataclasses import FrozenInstanceError
+from datetime import UTC, date, datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from unittest import mock
 
-from bidbms import BIDBMS, IntegrityError, executor
+from bidbms import BIDBMS, TYPES, IntegrityError, executor
 
 
 class TestBIDBMS(unittest.TestCase):
@@ -18,7 +20,7 @@ class TestBIDBMS(unittest.TestCase):
         self.db = BIDBMS(self.data_dir)
         self.db.create_table(
             "items",
-            {"sku": str, "name": str, "qty": int},
+            {"sku": "text", "name": "text", "qty": "int"},
             primary_key="sku",
         )
 
@@ -47,11 +49,11 @@ class TestBIDBMS(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             pending.all()
         with self.assertRaises(ValueError):
-            db.create_table("BadName", {"name": str}, primary_key="name")
+            db.create_table("BadName", {"name": "text"}, primary_key="name")
         with self.assertRaises(TypeError):
-            db.create_table("items", {"name": str})  # type: ignore[call-arg]
+            db.create_table("items", {"name": "text"})  # type: ignore[call-arg]
         self.assertFalse(fresh.exists())
-        BIDBMS(fresh).create_table("items", {"name": str}, primary_key="name")
+        BIDBMS(fresh).create_table("items", {"name": "text"}, primary_key="name")
         self.assertEqual(pending.all(), [])
 
     def test_insert_and_query_see_tables_made_by_another_instance(
@@ -60,7 +62,7 @@ class TestBIDBMS(unittest.TestCase):
         reader = BIDBMS(self.data_dir)
         self.assertEqual(reader.table("items").select("*").all(), [])
         writer = BIDBMS(self.data_dir)
-        writer.create_table("tags", {"label": str}, primary_key="label")
+        writer.create_table("tags", {"label": "text"}, primary_key="label")
         row = reader.table("tags").insert(label="urgent")
         self.assertEqual(reader.table("tags").select("*").all(), [row])
 
@@ -69,7 +71,7 @@ class TestBIDBMS(unittest.TestCase):
         self.assertEqual(db.table("items").select("*").all(), [])
         fresh = str(Path(self._tmp.name) / "str_db")
         str_db = BIDBMS(fresh)
-        str_db.create_table("notes", {"body": str}, primary_key="body")
+        str_db.create_table("notes", {"body": "text"}, primary_key="body")
         row = str_db.table("notes").insert(body="hello")
         self.assertEqual(str_db.table("notes").select("*").all(), [row])
 
@@ -77,8 +79,8 @@ class TestBIDBMS(unittest.TestCase):
         self.assertEqual(
             (self.data_dir / "_structure.csv").read_text(),
             "table,column,type,default\n"
-            "items,sku,str,\n"
-            "items,name,str,\n"
+            "items,sku,text,\n"
+            "items,name,text,\n"
             "items,qty,int,\n",
         )
         self.assertEqual(
@@ -101,9 +103,9 @@ class TestBIDBMS(unittest.TestCase):
         self,
     ) -> None:
         self.db.create_table(
-            "structure", {"label": str}, primary_key="label"
+            "structure", {"label": "text"}, primary_key="label"
         )
-        self.db.create_table("keys", {"code": str}, primary_key="code")
+        self.db.create_table("keys", {"code": "text"}, primary_key="code")
         row = self.db.table("structure").insert(label="brick")
         self.assertEqual(self.db.table("structure").select("*").all(), [row])
         self.assertEqual(
@@ -115,7 +117,7 @@ class TestBIDBMS(unittest.TestCase):
                 {
                     "table": "structure",
                     "column": "label",
-                    "type": "str",
+                    "type": "text",
                     "default": "",
                 }
             ],
@@ -125,33 +127,33 @@ class TestBIDBMS(unittest.TestCase):
         self,
     ) -> None:
         other = BIDBMS(self.data_dir)
-        other.create_table("tags", {"label": str}, primary_key="label")
+        other.create_table("tags", {"label": "text"}, primary_key="label")
         with self.assertRaises(ValueError):
-            self.db.create_table("tags", {"name": str}, primary_key="name")
+            self.db.create_table("tags", {"name": "text"}, primary_key="name")
         self.assertEqual(
             BIDBMS(self.data_dir).table("tags").select("*").all(), []
         )
 
     def test_create_table_rejects_bad_tables_and_keys(self) -> None:
         bad = [
-            ("items", {"name": str}, "name"),
+            ("items", {"name": "text"}, "name"),
             ("flags", {"active": bool}, "active"),
             ("scores", {"score": float}, "score"),
-            ("_items", {"name": str}, "name"),
-            ("_structure", {"name": str}, "name"),
-            ("_keys", {"name": str}, "name"),
-            ("_sequences", {"name": str}, "name"),
-            ("../outside", {"name": str}, "name"),
-            ("Items2", {"name": str}, "name"),
+            ("_items", {"name": "text"}, "name"),
+            ("_structure", {"name": "text"}, "name"),
+            ("_keys", {"name": "text"}, "name"),
+            ("_sequences", {"name": "text"}, "name"),
+            ("../outside", {"name": "text"}, "name"),
+            ("Items2", {"name": "text"}, "name"),
             ("empty", {}, "name"),
-            ("notes", {"bad-name": str}, "bad-name"),
-            ("from", {"name": str}, "name"),
-            ("class", {"name": str}, "name"),
-            ("notes", {"from": str}, "from"),
-            ("notes", {"return": str}, "return"),
-            ("notes", {"name": str}, ()),
-            ("notes", {"name": str}, "missing"),
-            ("notes", {"a": str, "b": str}, ("a", "a")),
+            ("notes", {"bad-name": "text"}, "bad-name"),
+            ("from", {"name": "text"}, "name"),
+            ("class", {"name": "text"}, "name"),
+            ("notes", {"from": "text"}, "from"),
+            ("notes", {"return": "text"}, "return"),
+            ("notes", {"name": "text"}, ()),
+            ("notes", {"name": "text"}, "missing"),
+            ("notes", {"a": "text", "b": "text"}, ("a", "a")),
         ]
         for table, columns, pk in bad:
             with self.subTest(table=table, columns=columns, pk=pk):
@@ -159,23 +161,23 @@ class TestBIDBMS(unittest.TestCase):
                     self.db.create_table(table, columns, primary_key=pk)
 
         with self.assertRaises(TypeError):
-            self.db.create_table("notes", {"a": str})  # type: ignore[call-arg]
+            self.db.create_table("notes", {"a": "text"})  # type: ignore[call-arg]
         with self.assertRaises(TypeError):
             self.db.create_table(
                 "notes",
-                {"a": str},
+                {"a": "text"},
                 primary_key=None,  # type: ignore[arg-type]
             )
         with self.assertRaises(TypeError):
             self.db.create_table(
                 "notes",
-                {"a": str},
+                {"a": "text"},
                 primary_key=["a"],  # type: ignore[arg-type]
             )
         with self.assertRaises(TypeError):
             self.db.create_table(
                 "notes",
-                {"a": str},
+                {"a": "text"},
                 primary_key=(123,),  # type: ignore[arg-type]
             )
         self.assertFalse((self.data_dir.parent / "outside.csv").exists())
@@ -187,14 +189,14 @@ class TestBIDBMS(unittest.TestCase):
         with self.assertRaises(TypeError):
             self.db.create_table(
                 "users",
-                {"id": int, "email": str},
+                {"id": "int", "email": "text"},
                 primary_key="id",
                 unique="email",  # type: ignore[arg-type]
             )
         with self.assertRaises(TypeError):
             self.db.create_table(
                 "users",
-                {"id": int, "a": str, "b": str},
+                {"id": "int", "a": "text", "b": "text"},
                 primary_key="id",
                 unique=("a", "b"),  # type: ignore[arg-type]
             )
@@ -208,7 +210,7 @@ class TestBIDBMS(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.db.create_table(
                         "users",
-                        {"id": int, "email": str, "a": str, "b": str},
+                        {"id": "int", "email": "text", "a": "text", "b": "text"},
                         primary_key="id",
                         unique=unique,
                     )
@@ -216,7 +218,7 @@ class TestBIDBMS(unittest.TestCase):
     def test_system_tables_are_readable_and_refuse_writes(self) -> None:
         self.db.create_table(
             "users",
-            {"id": int, "email": str, "handle": str},
+            {"id": "int", "email": "text", "handle": "text"},
             primary_key="id",
             unique=["email", ("email", "handle")],
         )
@@ -229,8 +231,8 @@ class TestBIDBMS(unittest.TestCase):
         self.assertEqual(
             rows,
             [
-                {"table": "items", "column": "sku", "type": "str", "default": ""},
-                {"table": "items", "column": "name", "type": "str", "default": ""},
+                {"table": "items", "column": "sku", "type": "text", "default": ""},
+                {"table": "items", "column": "name", "type": "text", "default": ""},
                 {"table": "items", "column": "qty", "type": "int", "default": ""},
             ],
         )
@@ -269,7 +271,7 @@ class TestBIDBMS(unittest.TestCase):
     def test_create_table_refuses_an_existing_file(self) -> None:
         (self.data_dir / "tags.csv").write_text("label\nkept\n")
         with self.assertRaises(FileExistsError):
-            self.db.create_table("tags", {"label": str}, primary_key="label")
+            self.db.create_table("tags", {"label": "text"}, primary_key="label")
         self.assertEqual(
             (self.data_dir / "tags.csv").read_text(), "label\nkept\n"
         )
@@ -281,7 +283,7 @@ class TestBIDBMS(unittest.TestCase):
     ) -> None:
         self.db.create_table(
             "seats",
-            {"seat": int, "row": str, "show": str},
+            {"seat": "int", "row": "text", "show": "text"},
             primary_key=("show", "row", "seat"),
         )
         keys = self.data_dir / "_keys.csv"
@@ -343,10 +345,10 @@ class TestBIDBMS(unittest.TestCase):
         self.db.create_table(
             "flights",
             {
-                "airline": str,
-                "flight_no": int,
-                "date": str,
-                "gate": str,
+                "airline": "text",
+                "flight_no": "int",
+                "date": "text",
+                "gate": "text",
             },
             primary_key=("airline", "flight_no", "date"),
         )
@@ -383,11 +385,11 @@ class TestBIDBMS(unittest.TestCase):
         self.db.create_table(
             "users",
             {
-                "id": int,
-                "email": str,
-                "org": str,
-                "handle": str,
-                "badge": int,
+                "id": "int",
+                "email": "text",
+                "org": "text",
+                "handle": "text",
+                "badge": "int",
             },
             primary_key="id",
             unique=["email", ("org", "handle"), ("org", "badge")],
@@ -441,7 +443,7 @@ class TestBIDBMS(unittest.TestCase):
     ) -> None:
         self.db.create_table(
             "accounts",
-            {"id": int, "email": str},
+            {"id": "int", "email": "text"},
             primary_key="id",
             unique=["email"],
         )
@@ -496,7 +498,7 @@ class TestBIDBMS(unittest.TestCase):
     ) -> None:
         self.db.create_table(
             "accounts",
-            {"id": int, "org": str, "email": str, "code": int},
+            {"id": "int", "org": "text", "email": "text", "code": "int"},
             primary_key="id",
             unique=["email", ("org", "code")],
         )
@@ -576,7 +578,7 @@ class TestBIDBMS(unittest.TestCase):
 
     def test_empty_string_round_trips_as_trailing_comma(self) -> None:
         self.db.create_table(
-            "notes", {"title": str, "tag": str}, primary_key="title"
+            "notes", {"title": "text", "tag": "text"}, primary_key="title"
         )
         notes = self.db.table("notes")
         row = notes.insert(title="first", tag="")
@@ -763,7 +765,7 @@ class TestBIDBMS(unittest.TestCase):
 
     def test_insert_and_update_allow_column_named_self(self) -> None:
         self.db.create_table(
-            "notes", {"id": int, "self": str, "body": str}, primary_key="id"
+            "notes", {"id": "int", "self": "text", "body": "text"}, primary_key="id"
         )
         notes = self.db.table("notes")
         notes.insert(id=1, self="a", body="hello")
@@ -811,7 +813,7 @@ class TestBIDBMS(unittest.TestCase):
     ) -> None:
         self.db.create_table(
             "notes",
-            {"id": int, "author": str, "body": str},
+            {"id": "int", "author": "text", "body": "text"},
             primary_key="id",
         )
         notes = self.db.table("notes")
@@ -981,7 +983,7 @@ class TestBIDBMS(unittest.TestCase):
         with self.assertRaises(ValueError):
             selected.delete_all()
 
-    def _seq_state(self, name: str) -> tuple[int, str]:
+    def _seq_state(self, name: str) -> tuple[int, bool]:
         [row] = (
             self.db.table("_sequences")
             .where("name", "=", name)
@@ -1003,12 +1005,12 @@ class TestBIDBMS(unittest.TestCase):
                 {
                     "name": "item_numbers",
                     "last_value": 1,
-                    "is_called": "false",
+                    "is_called": False,
                 },
                 {
                     "name": "invoices",
                     "last_value": 1000,
-                    "is_called": "false",
+                    "is_called": False,
                 },
             ],
         )
@@ -1059,7 +1061,7 @@ class TestBIDBMS(unittest.TestCase):
         items = self.db.create_sequence("item_numbers")
         self.db.create_table(
             "books",
-            {"id": int, "title": str},
+            {"id": "int", "title": "text"},
             primary_key="id",
             unique=["title"],
             defaults={"id": items},
@@ -1075,7 +1077,7 @@ class TestBIDBMS(unittest.TestCase):
 
         books.insert_many([{"title": f"book {i}"} for i in range(1, 13)])
         self.assertEqual(ids(), list(range(1, 13)))
-        self.assertEqual(self._seq_state("item_numbers"), (12, "true"))
+        self.assertEqual(self._seq_state("item_numbers"), (12, True))
         self.assertEqual(items.current(), 12)
 
         # Delete 5, then add 5 again: a supplied number is checked by the
@@ -1085,7 +1087,7 @@ class TestBIDBMS(unittest.TestCase):
             books.insert(id=5, title="book 5 again"),
             {"id": 5, "title": "book 5 again"},
         )
-        self.assertEqual(self._seq_state("item_numbers"), (12, "true"))
+        self.assertEqual(self._seq_state("item_numbers"), (12, True))
         with self.assertRaisesRegex(
             IntegrityError, "Duplicate primary key: id=5"
         ):
@@ -1093,29 +1095,29 @@ class TestBIDBMS(unittest.TestCase):
 
         # A large supplied number does not move the counter either.
         books.insert(id=1000, title="far")
-        self.assertEqual(self._seq_state("item_numbers"), (12, "true"))
+        self.assertEqual(self._seq_state("item_numbers"), (12, True))
 
         # set(4) -> next candidate is 5, skipping 5..12 to 13.
         items.set(4)
         self.assertEqual(books.insert(title="thirteen")["id"], 13)
-        self.assertEqual(self._seq_state("item_numbers"), (13, "true"))
+        self.assertEqual(self._seq_state("item_numbers"), (13, True))
 
         # Reaching a supplied number skips past it (999, then 1001).
         items.set(998)
         books.insert_many([{"title": "a"}, {"title": "b"}])
         self.assertEqual(ids()[-2:], [999, 1001])
-        self.assertEqual(self._seq_state("item_numbers"), (1001, "true"))
+        self.assertEqual(self._seq_state("item_numbers"), (1001, True))
 
     def test_static_column_defaults_and_csv_round_trip(self) -> None:
         items = self.db.create_sequence("item_numbers")
         self.db.create_table(
             "books",
             {
-                "id": int,
-                "title": str,
-                "copy": int,
-                "lent_at": str,
-                "note": str,
+                "id": "int",
+                "title": "text",
+                "copy": "int",
+                "lent_at": "text",
+                "note": "text",
             },
             primary_key="id",
             unique=[("title", "copy")],
@@ -1128,11 +1130,11 @@ class TestBIDBMS(unittest.TestCase):
         )
         structure_text = (self.data_dir / "_structure.csv").read_text()
         self.assertIn("books,id,int,nextval(item_numbers)\n", structure_text)
-        self.assertIn("books,title,str,\n", structure_text)
+        self.assertIn("books,title,text,\n", structure_text)
         self.assertIn("books,copy,int,1\n", structure_text)
-        self.assertIn("books,lent_at,str,''\n", structure_text)
+        self.assertIn("books,lent_at,text,''\n", structure_text)
         self.assertIn(
-            'books,note,str,"\'O\'\'Brien\'\'s, shelf\'"\n', structure_text
+            'books,note,text,"\'O\'\'Brien\'\'s, shelf\'"\n', structure_text
         )
 
         # Read back through a fresh BIDBMS instance to verify CSV parsing.
@@ -1172,7 +1174,7 @@ class TestBIDBMS(unittest.TestCase):
         # A literal string default looking like nextval(...) stays a string.
         self.db.create_table(
             "labels",
-            {"code": str, "tag": str},
+            {"code": "text", "tag": "text"},
             primary_key="code",
             defaults={"tag": "nextval(fake)"},
         )
@@ -1187,7 +1189,7 @@ class TestBIDBMS(unittest.TestCase):
         items = self.db.create_sequence("item_numbers")
         self.db.create_table(
             "books",
-            {"id": int, "title": str},
+            {"id": "int", "title": "text"},
             primary_key="id",
             unique=["title"],
             defaults={"id": items},
@@ -1207,13 +1209,13 @@ class TestBIDBMS(unittest.TestCase):
                 {"id": 3, "title": "c"},
             ],
         )
-        self.assertEqual(self._seq_state("item_numbers"), (3, "true"))
+        self.assertEqual(self._seq_state("item_numbers"), (3, True))
 
     def test_refused_inserts_leave_the_counter(self) -> None:
         items = self.db.create_sequence("item_numbers")
         self.db.create_table(
             "accounts",
-            {"id": int, "email": str, "name": str},
+            {"id": "int", "email": "text", "name": "text"},
             primary_key="id",
             unique=["email"],
             defaults={"id": items},
@@ -1235,7 +1237,7 @@ class TestBIDBMS(unittest.TestCase):
                     {"email": "a@example.com", "name": "Dup"},
                 ]
             )
-        self.assertEqual(self._seq_state("item_numbers"), (1, "true"))
+        self.assertEqual(self._seq_state("item_numbers"), (1, True))
         self.assertEqual(
             accounts.insert(email="b@example.com", name="Bea")["id"], 2
         )
@@ -1245,7 +1247,7 @@ class TestBIDBMS(unittest.TestCase):
         for table in ("repairs", "returns"):
             self.db.create_table(
                 table,
-                {"ticket": int, "note": str},
+                {"ticket": "int", "note": "text"},
                 primary_key="ticket",
                 unique=["note"],
                 defaults={"ticket": tickets},
@@ -1260,7 +1262,7 @@ class TestBIDBMS(unittest.TestCase):
         numbers = self.db.create_sequence("ticket_numbers")
         self.db.create_table(
             "tickets",
-            {"code": str, "ticket_no": int},
+            {"code": "text", "ticket_no": "int"},
             primary_key="code",
             defaults={"ticket_no": numbers},
         )
@@ -1285,7 +1287,7 @@ class TestBIDBMS(unittest.TestCase):
                 ):
                     self.db.create_table(
                         "books",
-                        {"id": int, "title": str},
+                        {"id": "int", "title": "text"},
                         primary_key="id",
                         unique=unique,
                         defaults={"id": ids},
@@ -1304,7 +1306,7 @@ class TestBIDBMS(unittest.TestCase):
                 with self.assertRaises(error):
                     self.db.create_table(
                         "events",
-                        {"id": int, "kind": str},
+                        {"id": "int", "kind": "text"},
                         primary_key="id",
                         unique=["kind"],
                         defaults=defaults,  # type: ignore[arg-type]
@@ -1317,7 +1319,7 @@ class TestBIDBMS(unittest.TestCase):
         ids = self.db.create_sequence("order_ids")
         self.db.create_table(
             "orders",
-            {"id": int, "item": str},
+            {"id": "int", "item": "text"},
             primary_key="id",
             unique=["item"],
             defaults={"id": ids},
@@ -1337,7 +1339,7 @@ class TestBIDBMS(unittest.TestCase):
                 orders.insert(item="crashed")
 
         # The counter already moved to 2 (called), leaving a gap at 2.
-        self.assertEqual(self._seq_state("order_ids"), (2, "true"))
+        self.assertEqual(self._seq_state("order_ids"), (2, True))
         self.assertEqual(ids.current(), 2)
         self.assertEqual(
             orders.insert(item="after_crash"), {"id": 3, "item": "after_crash"}
@@ -1677,7 +1679,7 @@ class TestBIDBMS(unittest.TestCase):
     def test_executor_nodes_type_and_file_close_on_early_stop(self) -> None:
         self._seed_items()
         path = self.data_dir / "items.csv"
-        columns = {"sku": str, "name": str, "qty": int}
+        columns = {"sku": TYPES["text"], "name": TYPES["text"], "qty": TYPES["int"]}
         scan = executor.Scan(path, "items", columns, ("sku", "qty"))
         plan = executor.Project(
             executor.Limit(
@@ -1724,6 +1726,348 @@ class TestBIDBMS(unittest.TestCase):
         )
         self.assertEqual(len(executor.execute_plan(custom)), 5)
         self.assertIn("TagNode  [rows=5, tag=ok,", executor.format_plan(custom))
+
+
+class TestDataTypes(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.data_dir = Path(self._tmp.name) / "db"
+        self.db = BIDBMS(self.data_dir)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_create_table_rejects_legacy_and_python_type_names(self) -> None:
+        bad_types: list[object] = [
+            "varchar",
+            "varchar(255)",
+            "char",
+            "str",
+            "string",
+            "bigint",
+            "timestamp",
+            "timestamptz",
+            "numeric",
+            "money",
+            "INT",
+            int,
+            str,
+            bool,
+            float,
+            Decimal,
+            date,
+            datetime,
+        ]
+        for bad in bad_types:
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(ValueError, "Unsupported type"):
+                    self.db.create_table(
+                        "t",
+                        {"x": bad},  # type: ignore[dict-item]
+                        primary_key="x",
+                    )
+
+    def test_int_enforces_64_bit_signed_bounds_and_rejects_bool(self) -> None:
+        self.db.create_table("nums", {"n": "int"}, primary_key="n")
+        nums = self.db.table("nums")
+        lo = -(1 << 63)
+        hi = (1 << 63) - 1
+        nums.insert(n=lo)
+        nums.insert(n=hi)
+        nums.insert(n=10)
+        nums.insert(n=9)
+        self.assertEqual(
+            [r["n"] for r in nums.order_by("n", "asc").select("n").all()],
+            [lo, 9, 10, hi],
+        )
+        with self.assertRaises(TypeError):
+            nums.insert(n=True)
+        with self.assertRaises(ValueError):
+            nums.insert(n=hi + 1)
+        with self.assertRaises(ValueError):
+            nums.insert(n=lo - 1)
+        with self.assertRaises(ValueError):
+            nums.where("n", "=", hi + 1).select("n").all()
+
+        # Sequence start/set/next also respect signed 64-bit bounds.
+        with self.assertRaises(ValueError):
+            self.db.create_sequence("too_big", start=hi + 1)
+        max_seq = self.db.create_sequence("at_max", start=hi)
+        self.assertEqual(max_seq.next(), hi)
+        with self.assertRaises(ValueError):
+            max_seq.next()
+
+    def test_text_handles_full_utf8_and_emoji_code_point_sort(self) -> None:
+        self.db.create_table(
+            "notes", {"id": "int", "label": "text"}, primary_key="id"
+        )
+        notes = self.db.table("notes")
+        notes.insert_many(
+            [
+                {"id": 1, "label": "🏆"},
+                {"id": 2, "label": "🚀"},
+                {"id": 3, "label": "🤡"},
+                {"id": 4, "label": "👍"},
+                {"id": 5, "label": "👎"},
+                {"id": 6, "label": "Knausgård"},
+                {"id": 7, "label": "García Márquez"},
+            ]
+        )
+        with self.assertRaises(TypeError):
+            notes.insert(id=8, label=1984)
+        top_emojis = (
+            notes.where("id", "in", [1, 2, 3])
+            .order_by("label", "desc")
+            .select("label")
+            .all()
+        )
+        self.assertEqual(
+            [r["label"] for r in top_emojis], ["🤡", "🚀", "🏆"]
+        )
+        thumbs = (
+            notes.where("id", "in", [4, 5])
+            .order_by("label", "desc")
+            .select("label")
+            .all()
+        )
+        self.assertEqual([r["label"] for r in thumbs], ["👎", "👍"])
+
+    def test_bool_strict_validation_csv_format_and_ordering(self) -> None:
+        self.db.create_table(
+            "flags",
+            {"name": "text", "enabled": "bool"},
+            primary_key="name",
+        )
+        flags = self.db.table("flags")
+        flags.insert(name="a", enabled=True)
+        flags.insert(name="b", enabled=False)
+        for bad in (0, 1, 42, "true", "yes"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(TypeError):
+                    flags.insert(name="bad", enabled=bad)
+        self.assertEqual(
+            (self.data_dir / "flags.csv").read_text(encoding="utf-8"),
+            "name,enabled\na,true\nb,false\n",
+        )
+        self.assertEqual(
+            flags.where("enabled", "=", True).select("name").all(),
+            [{"name": "a"}],
+        )
+        self.assertEqual(
+            [
+                r["name"]
+                for r in flags.order_by("enabled", "asc").select("name").all()
+            ],
+            ["b", "a"],
+        )
+        with self.assertRaises(TypeError):
+            flags.where("enabled", "like", "t%").select("name").all()
+
+    def test_float_strict_validation_rejects_nan_infinity_and_int(self) -> None:
+        self.db.create_table(
+            "readings",
+            {"id": "int", "temp_c": "float"},
+            primary_key="id",
+        )
+        readings = self.db.table("readings")
+        row = readings.insert(id=1, temp_c=-0.0)
+        self.assertEqual(row["temp_c"], 0.0)
+        self.assertEqual(
+            (self.data_dir / "readings.csv").read_text(encoding="utf-8"),
+            "id,temp_c\n1,0.0\n",
+        )
+        readings.insert(id=2, temp_c=21.4)
+        readings.insert(id=3, temp_c=-4.25)
+        self.assertEqual(
+            [
+                r["temp_c"]
+                for r in readings.order_by("temp_c", "asc")
+                .select("temp_c")
+                .all()
+            ],
+            [-4.25, 0.0, 21.4],
+        )
+        for bad_type in (21, True, "21.4", Decimal("21.4")):
+            with self.subTest(bad_type=bad_type):
+                with self.assertRaises(TypeError):
+                    readings.insert(id=9, temp_c=bad_type)
+        for bad_val in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(bad_val=bad_val):
+                with self.assertRaises(ValueError):
+                    readings.insert(id=9, temp_c=bad_val)
+
+    def test_decimal_preserves_scale_enforces_16_byte_bounds_and_keys(
+        self,
+    ) -> None:
+        self.db.create_table(
+            "scores",
+            {"code": "text", "val": "decimal"},
+            primary_key="code",
+            unique=["val"],
+        )
+        scores = self.db.table("scores")
+        scores.insert(code="a", val=Decimal("4.50"))
+        scores.insert(code="b", val=Decimal("1e-7"))
+        scores.insert(code="c", val=Decimal("1E+3"))
+        scores.insert(code="d", val=Decimal("-0.00"))
+        scores.insert(code="e", val=Decimal("9" * 28))
+
+        csv_text = (self.data_dir / "scores.csv").read_text(encoding="utf-8")
+        self.assertEqual(
+            csv_text,
+            "code,val\n"
+            "a,4.50\n"
+            "b,0.0000001\n"
+            "c,1000\n"
+            "d,0.00\n"
+            f"e,{'9' * 28}\n",
+        )
+        # Preserved scale on read, equal numerically to 4.5.
+        [a_row] = (
+            scores.where("val", "=", Decimal("4.5")).select("*").all()
+        )
+        self.assertEqual(str(a_row["val"]), "4.50")
+        # Unique check catches 4.5 colliding with 4.50.
+        with self.assertRaises(IntegrityError):
+            scores.insert(code="dup", val=Decimal("4.5"))
+
+        # Strict type rejections (float, int, str, bool).
+        for bad_type in (4.75, 4, "4.75", True):
+            with self.subTest(bad_type=bad_type):
+                with self.assertRaises(TypeError):
+                    scores.insert(code="bad", val=bad_type)
+        # Range and non-finite rejections.
+        for bad_val in (
+            Decimal("NaN"),
+            Decimal("Infinity"),
+            Decimal("-Infinity"),
+            Decimal("1E+100"),
+            Decimal("1E-29"),
+            Decimal("9" * 29),
+        ):
+            with self.subTest(bad_val=bad_val):
+                with self.assertRaises(ValueError):
+                    scores.insert(code="bad", val=bad_val)
+
+    def test_date_rejects_datetime_and_empty_string(self) -> None:
+        self.db.create_table(
+            "events",
+            {"name": "text", "happened_on": "date"},
+            primary_key="name",
+        )
+        events = self.db.table("events")
+        events.insert(name="b", happened_on=date(2026, 11, 24))
+        events.insert(name="a", happened_on=date(2024, 1, 5))
+        self.assertEqual(
+            [
+                r["name"]
+                for r in events.order_by("happened_on", "asc")
+                .select("name")
+                .all()
+            ],
+            ["a", "b"],
+        )
+        with self.assertRaises(TypeError):
+            events.insert(
+                name="dt",
+                happened_on=datetime(2026, 11, 24, 0, 0, tzinfo=UTC),
+            )
+        with self.assertRaises(TypeError):
+            events.insert(name="empty", happened_on="")
+        # Tampered CSV with empty cell fails loudly on read.
+        (self.data_dir / "events.csv").write_text(
+            "name,happened_on\nbad,\n", encoding="utf-8"
+        )
+        with self.assertRaisesRegex(ValueError, "Invalid date: ''"):
+            events.select("*").all()
+
+    def test_instant_normalizes_utc_rejects_naive_and_checks_keys(
+        self,
+    ) -> None:
+        self.db.create_table(
+            "logs",
+            {"id": "int", "at": "instant"},
+            primary_key="id",
+            unique=["at"],
+        )
+        logs = self.db.table("logs")
+        chicago = timezone(timedelta(hours=-6))
+        tokyo = timezone(timedelta(hours=9))
+        row = logs.insert(
+            id=1, at=datetime(2026, 12, 17, 10, 0, tzinfo=chicago)
+        )
+        self.assertEqual(
+            row["at"], datetime(2026, 12, 17, 16, 0, tzinfo=UTC)
+        )
+        self.assertEqual(
+            (self.data_dir / "logs.csv").read_text(encoding="utf-8"),
+            "id,at\n1,2026-12-17T16:00:00Z\n",
+        )
+        # Same instant written in another timezone collides on UNIQUE.
+        with self.assertRaises(IntegrityError):
+            logs.insert(
+                id=2, at=datetime(2026, 12, 18, 1, 0, tzinfo=tokyo)
+            )
+        # Filtering works across timezones.
+        matched = (
+            logs.where(
+                "at", "=", datetime(2026, 12, 18, 1, 0, tzinfo=tokyo)
+            )
+            .select("id")
+            .all()
+        )
+        self.assertEqual(matched, [{"id": 1}])
+        # Naive datetime is rejected on insert and filter.
+        with self.assertRaises(ValueError):
+            logs.insert(id=3, at=datetime(2026, 12, 17, 10, 0))
+        with self.assertRaises(ValueError):
+            logs.where("at", "=", datetime(2026, 12, 17, 10, 0)).select(
+                "id"
+            ).all()
+        with self.assertRaises(TypeError):
+            logs.insert(id=4, at=date(2026, 12, 17))
+
+    def test_static_defaults_round_trip_for_all_seven_types(self) -> None:
+        chicago = timezone(timedelta(hours=-6))
+        self.db.create_table(
+            "typed_defaults",
+            {
+                "id": "int",
+                "label": "text",
+                "active": "bool",
+                "temp": "float",
+                "rating": "decimal",
+                "day": "date",
+                "created_at": "instant",
+            },
+            primary_key="id",
+            defaults={
+                "label": "ok",
+                "active": False,
+                "temp": 21.5,
+                "rating": Decimal("4.50"),
+                "day": date(2026, 11, 24),
+                "created_at": datetime(2026, 12, 17, 10, 0, tzinfo=chicago),
+            },
+        )
+        # Reload via a fresh BIDBMS instance to test _structure.csv parsing.
+        reloaded = BIDBMS(self.data_dir).table("typed_defaults")
+        row = reloaded.insert(id=1)
+        self.assertEqual(
+            row,
+            {
+                "id": 1,
+                "label": "ok",
+                "active": False,
+                "temp": 21.5,
+                "rating": Decimal("4.50"),
+                "day": date(2026, 11, 24),
+                "created_at": datetime(
+                    2026, 12, 17, 16, 0, tzinfo=UTC
+                ),
+            },
+        )
+        self.assertEqual(str(row["rating"]), "4.50")
 
 
 if __name__ == "__main__":

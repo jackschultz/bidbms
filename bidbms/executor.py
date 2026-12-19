@@ -11,8 +11,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import IO, Any
 
-Row = dict[str, str | int]
-FilterValue = str | int | tuple[str | int, ...]
+from .types import CellValue, ColumnType, validate_value
+
+Row = dict[str, CellValue]
+FilterValue = CellValue | tuple[CellValue, ...]
 Predicate = tuple[str, str, FilterValue]
 OrderTerm = tuple[str, str]
 
@@ -36,11 +38,11 @@ def _compile_like(pattern: str, ignore_case: bool) -> re.Pattern[str]:
     return re.compile("".join(parts), flags)
 
 
-def _op_in(cell: str | int, values: frozenset[str | int]) -> bool:
+def _op_in(cell: CellValue, values: frozenset[CellValue]) -> bool:
     return cell in values
 
 
-def _op_not_in(cell: str | int, values: frozenset[str | int]) -> bool:
+def _op_not_in(cell: CellValue, values: frozenset[CellValue]) -> bool:
     return cell not in values
 
 
@@ -80,10 +82,11 @@ def normalize_op(op: Any) -> str:
 
 
 def validate_filters(
-    columns: dict[str, type],
+    columns: dict[str, ColumnType],
     filters: tuple[tuple[str, str, Any], ...],
-) -> None:
-    """Validate every (column, op, value) filter against table columns."""
+) -> tuple[Predicate, ...]:
+    """Validate and normalize every (column, op, value) filter."""
+    normalized: list[Predicate] = []
     for col, raw_op, val in filters:
         op = normalize_op(raw_op)
         if not isinstance(col, str):
@@ -95,25 +98,27 @@ def validate_filters(
             if not isinstance(val, (list, tuple, set, frozenset)):
                 raise TypeError(
                     f"{op!r} requires a list, tuple, or set of "
-                    f"{col_type.__name__} values"
+                    f"{col_type.name} values"
                 )
-            for item in val:
-                if type(item) is not col_type:
-                    raise TypeError(
-                        f"{col} values for {op!r} must be "
-                        f"{col_type.__name__}"
-                    )
+            items = tuple(
+                validate_value(col, col_type, item) for item in val
+            )
+            normalized.append((col, raw_op, items))
         elif op in PATTERN_OPERATORS:
-            if col_type is not str:
-                raise TypeError(f"{op!r} requires a str column: {col}")
+            if col_type.name != "text":
+                raise TypeError(f"{op!r} requires a text column: {col}")
             if type(val) is not str:
-                raise TypeError(f"{op!r} pattern for {col} must be str")
-        elif type(val) is not col_type:
-            raise TypeError(f"{col} must be {col_type.__name__}")
+                raise TypeError(f"{op!r} pattern for {col} must be text (str)")
+            normalized.append((col, raw_op, val))
+        else:
+            normalized.append(
+                (col, raw_op, validate_value(col, col_type, val))
+            )
+    return tuple(normalized)
 
 
 def prepare_checks(
-    filters: tuple[tuple[str, str, Any], ...],
+    filters: tuple[Predicate, ...],
 ) -> tuple[tuple[str, Callable[[Any, Any], bool], Any], ...]:
     """Bind each filter to its operator function and O(1) set for IN."""
     checks: list[tuple[str, Callable[[Any, Any], bool], Any]] = []
@@ -179,13 +184,14 @@ class Scan(PlanNode):
         self,
         path: Path,
         table: str,
-        columns: dict[str, type],
+        columns: dict[str, ColumnType],
         needed: tuple[str, ...],
     ) -> None:
         self.path = path
         self.table = table
         self.columns = columns
         self.needed = needed
+        self._parsers = tuple((col, columns[col].from_csv) for col in needed)
         self.bytes_read: int = 0
         self._file: IO[str] | None = None
         self._reader: csv.DictReader[str] | None = None
@@ -219,7 +225,7 @@ class Scan(PlanNode):
         raw = next(self._reader, None)
         if raw is None:
             return None
-        return {col: self.columns[col](raw[col]) for col in self.needed}
+        return {col: parse(raw[col]) for col, parse in self._parsers}
 
     def close(self) -> None:
         if self._file is not None:
@@ -511,7 +517,7 @@ def build_plan(
     *,
     path: Path,
     table: str,
-    columns: dict[str, type],
+    columns: dict[str, ColumnType],
     selected: tuple[str, ...],
     filters: tuple[Predicate, ...],
     order_by: tuple[OrderTerm, ...],
@@ -543,7 +549,7 @@ def build_count_plan(
     *,
     path: Path,
     table: str,
-    columns: dict[str, type],
+    columns: dict[str, ColumnType],
     filters: tuple[Predicate, ...],
 ) -> PlanNode:
     """Build an execution plan for a COUNT(*) aggregate query."""
