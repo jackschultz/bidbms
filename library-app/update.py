@@ -1,3 +1,4 @@
+from datetime import date
 from decimal import Decimal
 
 from bidbms import BIDBMS
@@ -6,12 +7,12 @@ db = BIDBMS("../data")
 books = db.table("books")
 
 returned_kafka = books.where("id", "=", 6).update(
-    lent_at="", rating=Decimal("4.75")
+    lent_at=None, rating=Decimal("4.75")
 )
 lent_dove = books.where("title", "=", "Lonesome Dove").update(
-    lent_at="2026-12-05"
+    lent_at=date(2026, 12, 5)
 )
-returned_dove_2 = books.where("id", "=", 2).update(lent_at="")
+returned_dove_2 = books.where("id", "=", 2).update(lent_at=None)
 donated = books.where("id", "=", 12).delete()
 
 print(

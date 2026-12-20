@@ -1,0 +1,68 @@
+{
+ "tables": [{"name": "books", "primary_key": ["id"], "unique": [["isbn"]], "columns": [
+   {"name": "id", "type": "int"}, {"name": "title", "type": "text"},
+   {"name": "lent_at", "type": "date", "nullable": true},
+   {"name": "isbn", "type": "text", "nullable": true}]}],
+ "rows": {"books": [
+   [1, "Dune", "2026-03-01", "9780441172719"],
+   [2, "Emma", null, null],
+   [3, "Stoner", "2026-01-15", "9781590171998"],
+   [4, "Ariel", null, null]]},
+ "cases": [
+  {"name": "null_reads_back_as_null", "steps": [
+    {"read": {"table": "books", "order_by": [["id"]]}}]},
+  {"name": "nulls_sort_last_in_both_directions",
+   "about": "A sort is for the values that exist. bidbms puts NULLs last ascending and descending.",
+   "steps": [
+    {"read": {"table": "books", "select": ["title", "lent_at"], "order_by": [["lent_at", "asc"], ["id"]]}},
+    {"read": {"table": "books", "select": ["title", "lent_at"], "order_by": [["lent_at", "desc"], ["id"]]}}]},
+  {"name": "nulls_sort_first_when_asked", "steps": [
+    {"read": {"table": "books", "select": ["title", "lent_at"], "order_by": [["lent_at", "asc", "first"], ["id"]]}},
+    {"read": {"table": "books", "select": ["title", "lent_at"], "order_by": [["lent_at", "desc", "first"], ["id"]]}}]},
+  {"name": "a_comparison_with_a_null_cell_drops_the_row",
+   "about": "A comparison with a NULL cell is unknown, so != and < drop the row as = does.",
+   "steps": [
+    {"read": {"table": "books", "where": [["lent_at", "=", "2026-03-01"]]}},
+    {"read": {"table": "books", "where": [["lent_at", "!=", "2026-03-01"]]}},
+    {"read": {"table": "books", "where": [["lent_at", "<", "2026-03-01"]]}},
+    {"read": {"table": "books", "where": [["lent_at", ">=", "2026-01-15"]]}},
+    {"count": {"table": "books", "where": [["lent_at", "!=", "2026-03-01"]]}}]},
+  {"name": "not_in_drops_null_rows", "steps": [
+    {"read": {"table": "books", "where": [["lent_at", "in", ["2026-03-01"]]]}},
+    {"read": {"table": "books", "where": [["lent_at", "not in", ["2026-03-01"]]]}}]},
+  {"name": "an_empty_not_in_keeps_null_rows",
+   "about": "An empty list makes no comparison, so no NULL cell is ever compared.",
+   "steps": [
+    {"read": {"table": "books", "where": [["lent_at", "not in", []]]}},
+    {"read": {"table": "books", "where": [["lent_at", "in", []]]}}]},
+  {"name": "is_null_and_is_not_null", "steps": [
+    {"read": {"table": "books", "where": [["lent_at", "is", null]]}},
+    {"read": {"table": "books", "where": [["lent_at", "is not", null]]}},
+    {"read": {"table": "books", "where": [["title", "is", null]]}},
+    {"count": {"table": "books", "where": [["isbn", "is", null]]}}]},
+  {"name": "is_distinct_from_treats_null_as_a_value", "steps": [
+    {"read": {"table": "books", "where": [["lent_at", "is distinct from", "2026-03-01"]]}},
+    {"read": {"table": "books", "where": [["lent_at", "is not distinct from", "2026-03-01"]]}},
+    {"read": {"table": "books", "where": [["lent_at", "is not distinct from", null]]}},
+    {"read": {"table": "books", "where": [["lent_at", "is distinct from", null]]}}]},
+  {"name": "a_unique_key_takes_many_nulls",
+   "about": "A unique key holding a NULL is never a duplicate. Two books with no ISBN are fine.",
+   "steps": [
+    {"insert": {"table": "books", "values": {"id": 5, "title": "Beloved", "lent_at": null, "isbn": null}}},
+    {"insert": {"table": "books", "values": {"id": 6, "title": "Dune again", "lent_at": null, "isbn": "9780441172719"}}}]},
+  {"name": "null_into_a_not_null_column_is_refused", "steps": [
+    {"insert": {"table": "books", "values": {"id": 5, "title": null, "lent_at": null, "isbn": null}}},
+    {"update": {"table": "books", "values": {"title": null}, "where": [["id", "=", 1]]}}]},
+  {"name": "update_to_and_from_null", "steps": [
+    {"update": {"table": "books", "values": {"lent_at": null}, "where": [["id", "=", 1]]}},
+    {"update": {"table": "books", "values": {"lent_at": "2026-04-01"}, "where": [["lent_at", "is", null]]}},
+    {"delete": {"table": "books", "where": [["isbn", "is", null]]}}]},
+  {"name": "equals_null_is_refused", "shows": ["equals-null"],
+   "about": "PostgreSQL runs = NULL and matches nothing. bidbms refuses it and points to is.",
+   "steps": [
+    {"read": {"table": "books", "where": [["lent_at", "=", null]]}},
+    {"read": {"table": "books", "where": [["lent_at", "!=", null]]}},
+    {"read": {"table": "books", "where": [["lent_at", "in", ["2026-03-01", null]]]}},
+    {"count": {"table": "books", "where": [["lent_at", "=", null]]}}]}
+ ]
+}

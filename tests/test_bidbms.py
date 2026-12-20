@@ -10,7 +10,8 @@ from decimal import Decimal
 from pathlib import Path
 from unittest import mock
 
-from bidbms import BIDBMS, TYPES, IntegrityError, executor
+from bidbms import BIDBMS, TYPES, Column, IntegrityError, executor
+from bidbms.types import ColumnDef
 
 
 class TestBIDBMS(unittest.TestCase):
@@ -78,10 +79,10 @@ class TestBIDBMS(unittest.TestCase):
     def test_create_table_writes_structure_keys_and_header(self) -> None:
         self.assertEqual(
             (self.data_dir / "_structure.csv").read_text(),
-            "table,column,type,default\n"
-            "items,sku,text,\n"
-            "items,name,text,\n"
-            "items,qty,int,\n",
+            "table,column,type,nullable,default\n"
+            "items,sku,text,false,\n"
+            "items,name,text,false,\n"
+            "items,qty,int,false,\n",
         )
         self.assertEqual(
             (self.data_dir / "_keys.csv").read_text(),
@@ -118,7 +119,8 @@ class TestBIDBMS(unittest.TestCase):
                     "table": "structure",
                     "column": "label",
                     "type": "text",
-                    "default": "",
+                    "nullable": False,
+                    "default": None,
                 }
             ],
         )
@@ -231,9 +233,27 @@ class TestBIDBMS(unittest.TestCase):
         self.assertEqual(
             rows,
             [
-                {"table": "items", "column": "sku", "type": "text", "default": ""},
-                {"table": "items", "column": "name", "type": "text", "default": ""},
-                {"table": "items", "column": "qty", "type": "int", "default": ""},
+                {
+                    "table": "items",
+                    "column": "sku",
+                    "type": "text",
+                    "nullable": False,
+                    "default": None,
+                },
+                {
+                    "table": "items",
+                    "column": "name",
+                    "type": "text",
+                    "nullable": False,
+                    "default": None,
+                },
+                {
+                    "table": "items",
+                    "column": "qty",
+                    "type": "int",
+                    "nullable": False,
+                    "default": None,
+                },
             ],
         )
         key_rows = (
@@ -576,7 +596,7 @@ class TestBIDBMS(unittest.TestCase):
             ],
         )
 
-    def test_empty_string_round_trips_as_trailing_comma(self) -> None:
+    def test_empty_string_round_trips_as_quoted_empty_cell(self) -> None:
         self.db.create_table(
             "notes", {"title": "text", "tag": "text"}, primary_key="title"
         )
@@ -584,7 +604,7 @@ class TestBIDBMS(unittest.TestCase):
         row = notes.insert(title="first", tag="")
         self.assertEqual(
             (self.data_dir / "notes.csv").read_text(),
-            "title,tag\nfirst,\n",
+            'title,tag\nfirst,""\n',
         )
         self.assertEqual(notes.where("tag", "=", "").select("*").all(), [row])
 
@@ -628,7 +648,6 @@ class TestBIDBMS(unittest.TestCase):
         bad_col = items.where("bogus", "=", "x")
         bad_between = items.where("qty", "between", (1, 5))
         bad_regex = items.where("name", "~", "b.*")
-        bad_is = items.where("qty", "is", None)
         bad_str = items.where("qty", "=", "10")
         bad_bool = items.where("qty", "=", True)
 
@@ -646,8 +665,6 @@ class TestBIDBMS(unittest.TestCase):
             bad_between.select("*").all()
         with self.assertRaisesRegex(ValueError, "Unsupported operator"):
             bad_regex.select("*").all()
-        with self.assertRaisesRegex(ValueError, "Unsupported operator"):
-            bad_is.select("*").all()
         with self.assertRaises(TypeError):
             bad_str.select("*").all()
         with self.assertRaises(TypeError):
@@ -1061,13 +1078,12 @@ class TestBIDBMS(unittest.TestCase):
         items = self.db.create_sequence("item_numbers")
         self.db.create_table(
             "books",
-            {"id": "int", "title": "text"},
+            {"id": Column("int", default=items), "title": "text"},
             primary_key="id",
             unique=["title"],
-            defaults={"id": items},
         )
         self.assertIn(
-            "books,id,int,nextval(item_numbers)\n",
+            "books,id,int,false,nextval(item_numbers)\n",
             (self.data_dir / "_structure.csv").read_text(),
         )
         books = self.db.table("books")
@@ -1113,28 +1129,25 @@ class TestBIDBMS(unittest.TestCase):
         self.db.create_table(
             "books",
             {
-                "id": "int",
+                "id": Column("int", default=items),
                 "title": "text",
-                "copy": "int",
-                "lent_at": "text",
-                "note": "text",
+                "copy": Column("int", default=1),
+                "lent_at": Column("text", default=""),
+                "note": Column("text", default="O'Brien's, shelf"),
             },
             primary_key="id",
             unique=[("title", "copy")],
-            defaults={
-                "id": items,
-                "copy": 1,
-                "lent_at": "",
-                "note": "O'Brien's, shelf",
-            },
         )
         structure_text = (self.data_dir / "_structure.csv").read_text()
-        self.assertIn("books,id,int,nextval(item_numbers)\n", structure_text)
-        self.assertIn("books,title,text,\n", structure_text)
-        self.assertIn("books,copy,int,1\n", structure_text)
-        self.assertIn("books,lent_at,text,''\n", structure_text)
         self.assertIn(
-            'books,note,text,"\'O\'\'Brien\'\'s, shelf\'"\n', structure_text
+            "books,id,int,false,nextval(item_numbers)\n", structure_text
+        )
+        self.assertIn("books,title,text,false,\n", structure_text)
+        self.assertIn("books,copy,int,false,1\n", structure_text)
+        self.assertIn("books,lent_at,text,false,''\n", structure_text)
+        self.assertIn(
+            'books,note,text,false,"\'O\'\'Brien\'\'s, shelf\'"\n',
+            structure_text,
         )
 
         # Read back through a fresh BIDBMS instance to verify CSV parsing.
@@ -1174,9 +1187,8 @@ class TestBIDBMS(unittest.TestCase):
         # A literal string default looking like nextval(...) stays a string.
         self.db.create_table(
             "labels",
-            {"code": "text", "tag": "text"},
+            {"code": "text", "tag": Column("text", default="nextval(fake)")},
             primary_key="code",
-            defaults={"tag": "nextval(fake)"},
         )
         self.assertEqual(
             BIDBMS(self.data_dir).table("labels").insert(code="L1"),
@@ -1189,10 +1201,9 @@ class TestBIDBMS(unittest.TestCase):
         items = self.db.create_sequence("item_numbers")
         self.db.create_table(
             "books",
-            {"id": "int", "title": "text"},
+            {"id": Column("int", default=items), "title": "text"},
             primary_key="id",
             unique=["title"],
-            defaults={"id": items},
         )
         books = self.db.table("books")
         self.assertEqual(
@@ -1215,10 +1226,13 @@ class TestBIDBMS(unittest.TestCase):
         items = self.db.create_sequence("item_numbers")
         self.db.create_table(
             "accounts",
-            {"id": "int", "email": "text", "name": "text"},
+            {
+                "id": Column("int", default=items),
+                "email": "text",
+                "name": "text",
+            },
             primary_key="id",
             unique=["email"],
-            defaults={"id": items},
         )
         accounts = self.db.table("accounts")
         self.assertEqual(
@@ -1247,10 +1261,9 @@ class TestBIDBMS(unittest.TestCase):
         for table in ("repairs", "returns"):
             self.db.create_table(
                 table,
-                {"ticket": "int", "note": "text"},
+                {"ticket": Column("int", default=tickets), "note": "text"},
                 primary_key="ticket",
                 unique=["note"],
-                defaults={"ticket": tickets},
             )
         repairs = self.db.table("repairs")
         returns = self.db.table("returns")
@@ -1262,9 +1275,8 @@ class TestBIDBMS(unittest.TestCase):
         numbers = self.db.create_sequence("ticket_numbers")
         self.db.create_table(
             "tickets",
-            {"code": "text", "ticket_no": "int"},
+            {"code": "text", "ticket_no": Column("int", default=numbers)},
             primary_key="code",
-            defaults={"ticket_no": numbers},
         )
         tickets = self.db.table("tickets")
         self.assertEqual(
@@ -1287,29 +1299,31 @@ class TestBIDBMS(unittest.TestCase):
                 ):
                     self.db.create_table(
                         "books",
-                        {"id": "int", "title": "text"},
+                        {"id": Column("int", default=ids), "title": "text"},
                         primary_key="id",
                         unique=unique,
-                        defaults={"id": ids},
                     )
-        bad_defaults = [
-            ({"id": "ids"}, TypeError),
-            ({"id": True}, TypeError),
-            ({"kind": 123}, TypeError),
-            ({"kind": ids}, TypeError),
-            ([("id", ids)], TypeError),
-            ({"missing": ids}, ValueError),
-            ({"id": self.db.sequence("missing")}, ValueError),
+        bad_columns: list[tuple[dict[str, str | Column], type[Exception]]] = [
+            ({"id": Column("int", default="ids"), "kind": "text"}, TypeError),
+            ({"id": Column("int", default=True), "kind": "text"}, TypeError),
+            ({"id": "int", "kind": Column("text", default=123)}, TypeError),
+            ({"id": "int", "kind": Column("text", default=ids)}, TypeError),
+            (
+                {
+                    "id": Column("int", default=self.db.sequence("missing")),
+                    "kind": "text",
+                },
+                ValueError,
+            ),
         ]
-        for defaults, error in bad_defaults:
-            with self.subTest(defaults=defaults):
+        for cols, error in bad_columns:
+            with self.subTest(cols=cols):
                 with self.assertRaises(error):
                     self.db.create_table(
                         "events",
-                        {"id": "int", "kind": "text"},
+                        cols,
                         primary_key="id",
                         unique=["kind"],
-                        defaults=defaults,  # type: ignore[arg-type]
                     )
         self.assertFalse((self.data_dir / "events.csv").exists())
 
@@ -1319,10 +1333,9 @@ class TestBIDBMS(unittest.TestCase):
         ids = self.db.create_sequence("order_ids")
         self.db.create_table(
             "orders",
-            {"id": "int", "item": "text"},
+            {"id": Column("int", default=ids), "item": "text"},
             primary_key="id",
             unique=["item"],
-            defaults={"id": ids},
         )
         orders = self.db.table("orders")
         self.assertEqual(orders.insert(item="first")["id"], 1)
@@ -1605,7 +1618,8 @@ class TestBIDBMS(unittest.TestCase):
             (
                 "SELECT title, author FROM books "
                 "WHERE year >= ? AND author IN (?, ?) AND title ILIKE ? "
-                "ORDER BY year ASC, title DESC LIMIT 2 OFFSET 2",
+                "ORDER BY year ASC NULLS LAST, title DESC NULLS LAST "
+                "LIMIT 2 OFFSET 2",
                 [1990, "Murakami", "Ishiguro", "%the%"],
             ),
         )
@@ -1659,7 +1673,10 @@ class TestBIDBMS(unittest.TestCase):
         )
         analyzed_sort = q_sort.explain(analyze=True)
         self.assertIn("Offset (skip=1)  [rows=1, skipped=1,", analyzed_sort)
-        self.assertIn("Sort (by=qty ASC)  [rows=2, buffered=3,", analyzed_sort)
+        self.assertIn(
+            "Sort (by=qty ASC NULLS LAST)  [rows=2, buffered=3,",
+            analyzed_sort,
+        )
         self.assertIn("Filter (qty >= 15)  [rows=3, removed=2,", analyzed_sort)
         self.assertIn("Scan (table=items, columns=sku, qty)  [rows=5,", analyzed_sort)
 
@@ -1679,11 +1696,15 @@ class TestBIDBMS(unittest.TestCase):
     def test_executor_nodes_type_and_file_close_on_early_stop(self) -> None:
         self._seed_items()
         path = self.data_dir / "items.csv"
-        columns = {"sku": TYPES["text"], "name": TYPES["text"], "qty": TYPES["int"]}
+        columns = {
+            "sku": ColumnDef(TYPES["text"]),
+            "name": ColumnDef(TYPES["text"]),
+            "qty": ColumnDef(TYPES["int"]),
+        }
         scan = executor.Scan(path, "items", columns, ("sku", "qty"))
         plan = executor.Project(
             executor.Limit(
-                executor.Filter(scan, (("qty", ">=", 15),)),
+                executor.Filter(scan, columns, (("qty", ">=", 15),)),
                 1,
             ),
             ("sku",),
@@ -1974,9 +1995,14 @@ class TestDataTypes(unittest.TestCase):
             )
         with self.assertRaises(TypeError):
             events.insert(name="empty", happened_on="")
-        # Tampered CSV with empty cell fails loudly on read.
+        # Tampered CSV with empty cell (NULL) or "" fails loudly on read.
         (self.data_dir / "events.csv").write_text(
             "name,happened_on\nbad,\n", encoding="utf-8"
+        )
+        with self.assertRaisesRegex(ValueError, "happened_on: NULL in non-nullable"):
+            events.select("*").all()
+        (self.data_dir / "events.csv").write_text(
+            'name,happened_on\nbad,""\n', encoding="utf-8"
         )
         with self.assertRaisesRegex(ValueError, "Invalid date: ''"):
             events.select("*").all()
@@ -2033,22 +2059,17 @@ class TestDataTypes(unittest.TestCase):
             "typed_defaults",
             {
                 "id": "int",
-                "label": "text",
-                "active": "bool",
-                "temp": "float",
-                "rating": "decimal",
-                "day": "date",
-                "created_at": "instant",
+                "label": Column("text", default="ok"),
+                "active": Column("bool", default=False),
+                "temp": Column("float", default=21.5),
+                "rating": Column("decimal", default=Decimal("4.50")),
+                "day": Column("date", default=date(2026, 11, 24)),
+                "created_at": Column(
+                    "instant",
+                    default=datetime(2026, 12, 17, 10, 0, tzinfo=chicago),
+                ),
             },
             primary_key="id",
-            defaults={
-                "label": "ok",
-                "active": False,
-                "temp": 21.5,
-                "rating": Decimal("4.50"),
-                "day": date(2026, 11, 24),
-                "created_at": datetime(2026, 12, 17, 10, 0, tzinfo=chicago),
-            },
         )
         # Reload via a fresh BIDBMS instance to test _structure.csv parsing.
         reloaded = BIDBMS(self.data_dir).table("typed_defaults")
@@ -2068,6 +2089,537 @@ class TestDataTypes(unittest.TestCase):
             },
         )
         self.assertEqual(str(row["rating"]), "4.50")
+
+    def test_column_nullability_defaults_and_schema_refusals(self) -> None:
+        # defaults= keyword is retired in favor of Column(..., default=...).
+        with self.assertRaises(TypeError):
+            self.db.create_table(
+                "old_api",
+                {"id": "int", "note": "text"},
+                primary_key="id",
+                defaults={"note": ""},  # type: ignore[call-arg]
+            )
+        # Primary key column cannot be nullable (single or composite).
+        with self.assertRaisesRegex(
+            ValueError, "Primary key column cannot be nullable"
+        ):
+            self.db.create_table(
+                "bad_pk",
+                {"id": Column("int", nullable=True)},
+                primary_key="id",
+            )
+        with self.assertRaisesRegex(
+            ValueError, "Primary key column cannot be nullable"
+        ):
+            self.db.create_table(
+                "bad_comp_pk",
+                {"a": "int", "b": Column("text", nullable=True)},
+                primary_key=("a", "b"),
+            )
+        # Non-nullable column cannot default to NULL (ValueError, not IntegrityError).
+        with self.assertRaisesRegex(
+            ValueError, "Non-nullable column cannot default to NULL"
+        ):
+            self.db.create_table(
+                "bad_def",
+                {"id": "int", "title": Column("text", default=None)},
+                primary_key="id",
+            )
+        # nullable must be an actual bool.
+        with self.assertRaises(TypeError):
+            self.db.create_table(
+                "bad_bool",
+                {"id": "int", "note": Column("text", nullable=1)},  # type: ignore[arg-type]
+                primary_key="id",
+            )
+
+        # Nullable != optional: a nullable column without default=None still
+        # refuses inserts that omit it, while default=None fills NULL.
+        self.db.create_table(
+            "loans",
+            {
+                "id": "int",
+                "lent_at": Column("date", nullable=True),
+                "returned_at": Column("date", nullable=True, default=None),
+                "note_null": Column("text", nullable=True, default=None),
+                "note_empty": Column("text", nullable=True, default=""),
+                "note_word": Column("text", nullable=True, default="null"),
+                "note_req": Column("text", nullable=True),
+            },
+            primary_key="id",
+        )
+        structure_text = (self.data_dir / "_structure.csv").read_text()
+        self.assertIn("loans,lent_at,date,true,\n", structure_text)
+        self.assertIn("loans,returned_at,date,true,null\n", structure_text)
+        self.assertIn("loans,note_null,text,true,null\n", structure_text)
+        self.assertIn("loans,note_empty,text,true,''\n", structure_text)
+        self.assertIn("loans,note_word,text,true,'null'\n", structure_text)
+        self.assertIn("loans,note_req,text,true,\n", structure_text)
+
+        # Reload from _structure.csv through a fresh BIDBMS instance.
+        loans = BIDBMS(self.data_dir).table("loans")
+        with self.assertRaisesRegex(
+            ValueError, r"Missing columns: \['lent_at', 'note_req'\]"
+        ):
+            loans.insert(id=1)
+
+        row = loans.insert(id=1, lent_at=None, note_req=None)
+        self.assertEqual(
+            row,
+            {
+                "id": 1,
+                "lent_at": None,
+                "returned_at": None,
+                "note_null": None,
+                "note_empty": "",
+                "note_word": "null",
+                "note_req": None,
+            },
+        )
+        self.assertEqual(loans.select("*").all(), [row])
+
+    def test_not_null_constraint_raises_integrity_error(self) -> None:
+        ids = self.db.create_sequence("book_ids")
+        self.db.create_table(
+            "records",
+            {
+                "id": Column("int", default=ids),
+                "title": "text",
+                "lent_at": Column("date", nullable=True, default=None),
+            },
+            primary_key="id",
+            unique=["title"],
+        )
+        records = self.db.table("records")
+        records.insert(title="First")
+        with self.assertRaisesRegex(
+            IntegrityError, "NOT NULL constraint failed: title"
+        ):
+            records.insert(title=None)
+        self.assertEqual(ids.current(), 1)
+        with self.assertRaisesRegex(
+            IntegrityError, "NOT NULL constraint failed: title"
+        ):
+            records.insert_many([{"title": "Good"}, {"title": None}])
+        self.assertEqual(ids.current(), 1)
+        with self.assertRaisesRegex(
+            IntegrityError, "NOT NULL constraint failed: title"
+        ):
+            records.where("id", "=", 1).update(title=None)
+        with self.assertRaisesRegex(
+            IntegrityError, "NOT NULL constraint failed: title"
+        ):
+            records.update_all(title=None)
+        # Corrupted CSV with an empty cell in a non-nullable column fails on read.
+        (self.data_dir / "records.csv").write_text(
+            "id,title,lent_at\n1,,\n", encoding="utf-8"
+        )
+        with self.assertRaisesRegex(ValueError, "title: NULL in non-nullable"):
+            records.select("*").all()
+
+    def test_csv_minimal_quoting_awkward_values_and_truncated_rows(self) -> None:
+        self.db.create_table(
+            "notes",
+            {"id": "int", "body": Column("text", nullable=True)},
+            primary_key="id",
+        )
+        notes = self.db.table("notes")
+        awkward: list[str | None] = [
+            None,
+            "",
+            "null",
+            "'null'",
+            "''",
+            "hello",
+            "a,b",
+            'a"b',
+            '"',
+            "a\nb",
+            "a\rb",
+            "a\r\nb",
+            " leading",
+            "trailing ",
+        ]
+        for idx, val in enumerate(awkward, start=1):
+            notes.insert(id=idx, body=val)
+        raw_csv = (self.data_dir / "notes.csv").read_text(encoding="utf-8")
+        # NULL -> unquoted empty cell; "" -> quoted ""; normal text unquoted.
+        self.assertIn("1,\n", raw_csv)
+        self.assertIn('2,""\n', raw_csv)
+        self.assertIn("3,null\n", raw_csv)
+        self.assertIn("6,hello\n", raw_csv)
+
+        reloaded = BIDBMS(self.data_dir).table("notes").select("*").all()
+        self.assertEqual([r["body"] for r in reloaded], awkward)
+
+        # A truncated row must raise ValueError, never silently become NULL.
+        (self.data_dir / "notes.csv").write_text(
+            "id,body\n1,ok\n2\n", encoding="utf-8"
+        )
+        with self.assertRaisesRegex(ValueError, "expected 2 columns, got 1"):
+            notes.select("*").all()
+        with self.assertRaisesRegex(ValueError, "expected 2 columns, got 1"):
+            notes.where("id", "=", 1).update(body="new")
+
+        # An extra column must also raise ValueError.
+        (self.data_dir / "notes.csv").write_text(
+            "id,body\n1,ok,extra\n", encoding="utf-8"
+        )
+        with self.assertRaisesRegex(ValueError, "expected 2 columns, got 3"):
+            notes.select("*").all()
+
+    def test_three_valued_logic_operators_and_sql(self) -> None:
+        self.db.create_table(
+            "books",
+            {
+                "id": "int",
+                "title": "text",
+                "note": Column("text", nullable=True, default=None),
+                "lent_at": Column("date", nullable=True, default=None),
+            },
+            primary_key="id",
+        )
+        books = self.db.table("books")
+        d24 = date(2026, 11, 24)
+        d28 = date(2026, 11, 28)
+        books.insert(id=1, title="My Struggle", note="lent", lent_at=d24)
+        books.insert(id=2, title="Kafka", note="", lent_at=d28)
+        books.insert(id=3, title="Lonesome Dove", note=None, lent_at=None)
+
+        def titles(q) -> list[str]:
+            return [r["title"] for r in q.select("title").all()]
+
+        # Comparisons against a NULL cell yield NULL (dropped by WHERE).
+        self.assertEqual(titles(books.where("lent_at", "=", d24)), ["My Struggle"])
+        self.assertEqual(titles(books.where("lent_at", "!=", d24)), ["Kafka"])
+        self.assertEqual(titles(books.where("lent_at", "<", d28)), ["My Struggle"])
+        self.assertEqual(
+            titles(books.where("lent_at", "<=", d28)), ["My Struggle", "Kafka"]
+        )
+        self.assertEqual(titles(books.where("lent_at", ">", d24)), ["Kafka"])
+        self.assertEqual(
+            titles(books.where("lent_at", ">=", d24)), ["My Struggle", "Kafka"]
+        )
+        self.assertEqual(
+            titles(books.where("lent_at", "in", [d24])), ["My Struggle"]
+        )
+        self.assertEqual(
+            titles(books.where("lent_at", "not in", [d24])), ["Kafka"]
+        )
+        self.assertEqual(
+            titles(books.where("note", "like", "%")), ["My Struggle", "Kafka"]
+        )
+        self.assertEqual(
+            titles(books.where("note", "ilike", "%")), ["My Struggle", "Kafka"]
+        )
+
+        # Empty IN drops all; empty NOT IN makes no comparison so NULL stays.
+        self.assertEqual(titles(books.where("lent_at", "in", [])), [])
+        self.assertEqual(
+            titles(books.where("lent_at", "not in", [])),
+            ["My Struggle", "Kafka", "Lonesome Dove"],
+        )
+
+        # IS NULL / IS NOT NULL (legal on nullable and non-nullable columns).
+        self.assertEqual(titles(books.where("lent_at", "is", None)), ["Lonesome Dove"])
+        self.assertEqual(
+            titles(books.where("lent_at", "IS NOT", None)),
+            ["My Struggle", "Kafka"],
+        )
+        self.assertEqual(titles(books.where("title", "is", None)), [])
+        self.assertEqual(
+            titles(books.where("title", "is not", None)),
+            ["My Struggle", "Kafka", "Lonesome Dove"],
+        )
+
+        # IS [NOT] DISTINCT FROM works uniformly for values and None.
+        self.assertEqual(
+            titles(books.where("lent_at", "is distinct from", d24)),
+            ["Kafka", "Lonesome Dove"],
+        )
+        self.assertEqual(
+            titles(books.where("lent_at", "is not distinct from", d24)),
+            ["My Struggle"],
+        )
+        self.assertEqual(
+            titles(books.where("lent_at", "is distinct from", None)),
+            ["My Struggle", "Kafka"],
+        )
+        self.assertEqual(
+            titles(books.where("lent_at", "is not distinct from", None)),
+            ["Lonesome Dove"],
+        )
+        self.assertEqual(
+            titles(books.where("title", "is distinct from", None)),
+            ["My Struggle", "Kafka", "Lonesome Dove"],
+        )
+        self.assertEqual(
+            titles(books.where("title", "is not distinct from", None)),
+            [],
+        )
+
+        # Distinct empty string "" vs NULL.
+        self.assertEqual(titles(books.where("note", "=", "")), ["Kafka"])
+        self.assertEqual(titles(books.where("note", "is", None)), ["Lonesome Dove"])
+
+        # Invalid None shapes are refused at BOTH execution and .sql().
+        fresh = BIDBMS(Path(self._tmp.name) / "lazy_sql")
+        for col, op, val in [
+            ("lent_at", "=", None),
+            ("lent_at", "!=", None),
+            ("lent_at", "<", None),
+            ("lent_at", "<=", None),
+            ("lent_at", ">", None),
+            ("lent_at", ">=", None),
+            ("note", "like", None),
+            ("note", "ilike", None),
+            ("lent_at", "in", [d24, None]),
+            ("lent_at", "not in", [d24, None]),
+            ("lent_at", "is", d24),
+            ("lent_at", "is not", ""),
+        ]:
+            with self.subTest(col=col, op=op, val=val):
+                with self.assertRaises(ValueError):
+                    books.where(col, op, val).select("title").all()
+                with self.assertRaises(ValueError):
+                    fresh.table("books").where(col, op, val).select("title").sql()
+
+        # .sql() formatting for IS NULL / IS NOT NULL and IS [NOT] DISTINCT FROM.
+        self.assertEqual(
+            fresh.table("books")
+            .where("lent_at", "is", None)
+            .where("note", "is not", None)
+            .select("title")
+            .sql(),
+            (
+                "SELECT title FROM books WHERE lent_at IS NULL AND note IS NOT NULL",
+                [],
+            ),
+        )
+        self.assertEqual(
+            fresh.table("books")
+            .where("lent_at", "is distinct from", d24)
+            .where("note", "is not distinct from", None)
+            .select("title")
+            .sql(),
+            (
+                "SELECT title FROM books "
+                "WHERE lent_at IS DISTINCT FROM ? AND note IS NOT DISTINCT FROM ?",
+                [d24, None],
+            ),
+        )
+
+        # update() and delete() honor 3VL (!= skips NULL, is distinct from includes it).
+        self.assertEqual(
+            books.where("lent_at", "!=", d24).update(note="updated"), 1
+        )
+        self.assertIsNone(
+            books.where("id", "=", 3).select("note").first()["note"]  # type: ignore[index]
+        )
+        self.assertEqual(
+            books.where("lent_at", "is distinct from", d24).update(
+                note="distinct"
+            ),
+            2,
+        )
+        self.assertEqual(
+            books.where("id", "=", 3).select("note").first()["note"],  # type: ignore[index]
+            "distinct",
+        )
+
+    def test_order_by_nulls_last_default_override_and_stability(self) -> None:
+        self.db.create_table(
+            "books",
+            {
+                "id": "int",
+                "title": "text",
+                "lent_at": Column("date", nullable=True, default=None),
+            },
+            primary_key="id",
+        )
+        books = self.db.table("books")
+        books.insert(id=1, title="Zebra", lent_at=None)
+        books.insert(id=2, title="Middle", lent_at=date(2026, 11, 24))
+        books.insert(id=3, title="Alpha", lent_at=None)
+        books.insert(id=4, title="Latest", lent_at=date(2026, 11, 28))
+
+        def titles(q) -> list[str]:
+            return [r["title"] for r in q.select("title").all()]
+
+        # NULLS LAST in both ASC and DESC by default.
+        self.assertEqual(
+            titles(books.order_by("lent_at", "asc").order_by("title", "asc")),
+            ["Middle", "Latest", "Alpha", "Zebra"],
+        )
+        self.assertEqual(
+            titles(books.order_by("lent_at", "desc").order_by("title", "asc")),
+            ["Latest", "Middle", "Alpha", "Zebra"],
+        )
+        # Override to NULLS FIRST (preserving secondary sort stability!).
+        self.assertEqual(
+            titles(
+                books.order_by("lent_at", "desc", nulls="first").order_by(
+                    "title", "asc"
+                )
+            ),
+            ["Alpha", "Zebra", "Latest", "Middle"],
+        )
+        self.assertEqual(
+            titles(
+                books.order_by("lent_at", "asc", nulls="first").order_by(
+                    "title", "desc"
+                )
+            ),
+            ["Zebra", "Alpha", "Middle", "Latest"],
+        )
+        self.assertEqual(
+            books.order_by("lent_at", "desc", nulls="first")
+            .select("title")
+            .sql(),
+            ("SELECT title FROM books ORDER BY lent_at DESC NULLS FIRST", []),
+        )
+        with self.assertRaises(ValueError):
+            books.order_by("lent_at", "asc", nulls="middle").select("title").sql()
+        with self.assertRaises(TypeError):
+            books.order_by("lent_at", "asc", nulls=1).select("title").sql()  # type: ignore[arg-type]
+
+    def test_unique_allows_multiple_nulls_and_nullable_sequence(self) -> None:
+        nums = self.db.create_sequence("badge_nums")
+        self.db.create_table(
+            "members",
+            {
+                "id": "int",
+                "email": Column("text", nullable=True, default=None),
+                "org": "text",
+                "code": Column("text", nullable=True, default=None),
+                "badge": Column("int", nullable=True, default=nums),
+            },
+            primary_key="id",
+            unique=["email", ("org", "code")],
+        )
+        members = self.db.table("members")
+        # Multiple NULLs in single and composite unique keys are allowed.
+        r1 = members.insert(id=1, org="acme")
+        r2 = members.insert(id=2, org="acme")
+        self.assertEqual(r1["badge"], 1)
+        self.assertEqual(r2["badge"], 2)
+        # Batch insert allows multiple NULLs; badge=None skips sequence.
+        self.assertEqual(
+            members.insert_many(
+                [
+                    {"id": 3, "org": "acme", "email": None, "badge": None},
+                    {"id": 4, "org": "acme", "email": None},
+                ]
+            ),
+            2,
+        )
+        self.assertEqual(
+            members.where("id", "=", 3).select("badge").first()["badge"],  # type: ignore[index]
+            None,
+        )
+        self.assertEqual(
+            members.where("id", "=", 4).select("badge").first()["badge"],  # type: ignore[index]
+            3,
+        )
+        # Non-null duplicates still raise IntegrityError on insert and update.
+        members.insert(id=5, org="acme", email="a@x.com", code="C1")
+        with self.assertRaisesRegex(IntegrityError, "Duplicate unique key"):
+            members.insert(id=6, org="beta", email="a@x.com")
+        with self.assertRaisesRegex(IntegrityError, "Duplicate unique key"):
+            members.insert(id=6, org="acme", code="C1")
+        with self.assertRaisesRegex(IntegrityError, "Duplicate unique key"):
+            members.where("id", "=", 1).update(email="a@x.com")
+        # Updating multiple rows' unique column back to None succeeds.
+        self.assertEqual(
+            members.where("id", "in", [1, 5]).update(email=None), 2
+        )
+
+    def test_copy_from_csv_loads_nulls_empty_text_defaults_and_rejects_bad(
+        self,
+    ) -> None:
+        ids = self.db.create_sequence("copy_ids")
+        self.db.create_table(
+            "loans",
+            {
+                "id": Column("int", default=ids),
+                "title": "text",
+                "note": Column("text", nullable=True, default=None),
+                "lent_at": Column("date", nullable=True, default=None),
+            },
+            primary_key="id",
+            unique=["title"],
+        )
+        loans = self.db.table("loans")
+        src = Path(self._tmp.name) / "import.csv"
+        src.write_text(
+            'title,note,lent_at\n'
+            'Lonesome Dove,,\n'
+            'Kafka on the Shore,"",2026-11-28\n'
+            'Catch-22,borrowed,2026-11-20\n',
+            encoding="utf-8",
+        )
+        self.assertEqual(loans.copy_from_csv(src), 3)
+        self.assertEqual(
+            loans.select("*").all(),
+            [
+                {
+                    "id": 1,
+                    "title": "Lonesome Dove",
+                    "note": None,
+                    "lent_at": None,
+                },
+                {
+                    "id": 2,
+                    "title": "Kafka on the Shore",
+                    "note": "",
+                    "lent_at": date(2026, 11, 28),
+                },
+                {
+                    "id": 3,
+                    "title": "Catch-22",
+                    "note": "borrowed",
+                    "lent_at": date(2026, 11, 20),
+                },
+            ],
+        )
+
+        # Header-only CSV returns 0 without advancing sequence.
+        empty_csv = Path(self._tmp.name) / "empty.csv"
+        empty_csv.write_text("title,note\n", encoding="utf-8")
+        self.assertEqual(loans.copy_from_csv(empty_csv), 0)
+        self.assertEqual(ids.current(), 3)
+
+        # NULL in non-nullable column raises IntegrityError without writing.
+        bad_null = Path(self._tmp.name) / "bad_null.csv"
+        bad_null.write_text("title,lent_at\n,2026-11-24\n", encoding="utf-8")
+        with self.assertRaisesRegex(
+            IntegrityError, "NOT NULL constraint failed: title"
+        ):
+            loans.copy_from_csv(bad_null)
+        self.assertEqual(loans.count(), 3)
+
+        # Truncated row, unknown column, duplicate header, and clauses rejected.
+        short_row = Path(self._tmp.name) / "short.csv"
+        short_row.write_text("title,lent_at\nOnlyOne\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "expected 2 columns, got 1"):
+            loans.copy_from_csv(short_row)
+
+        unknown_col = Path(self._tmp.name) / "unknown.csv"
+        unknown_col.write_text("title,bogus\nA,1\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Unknown column: bogus"):
+            loans.copy_from_csv(unknown_col)
+
+        dup_col = Path(self._tmp.name) / "dup.csv"
+        dup_col.write_text("title,title\nA,B\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Duplicate column"):
+            loans.copy_from_csv(dup_col)
+
+        with self.assertRaises(ValueError):
+            loans.where("id", "=", 1).copy_from_csv(empty_csv)
+        with self.assertRaises(ValueError):
+            self.db.table("_structure").copy_from_csv(empty_csv)
+        with self.assertRaises(TypeError):
+            loans.copy_from_csv(123)  # type: ignore[arg-type]
 
 
 if __name__ == "__main__":

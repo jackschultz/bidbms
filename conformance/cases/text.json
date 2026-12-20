@@ -1,0 +1,52 @@
+{
+ "tables": [{"name": "people", "primary_key": ["id"], "columns": [{"name": "id", "type": "int"}, {"name": "name", "type": "text"}]}],
+ "rows": {"people": [
+   [1, "Zola"], [2, "bell hooks"], [3, "Austen"], [4, "Émile"], [5, ""], [6, "a,b"],
+   [7, "say \"hi\""], [8, "two\nlines"], [9, "back\\slash"], [10, " leading space"], [11, "100%"]]},
+ "cases": [
+  {"name": "text_sorts_by_character_code",
+   "about": "Capitals come before small letters, and letters beyond ASCII after both: Austen, Zola, bell hooks, Émile.",
+   "steps": [
+    {"read": {"table": "people", "select": ["name"], "order_by": [["name"], ["id"]]}},
+    {"read": {"table": "people", "select": ["name"], "order_by": [["name", "desc"], ["id"]]}}]},
+  {"name": "text_keeps_hard_characters",
+   "about": "Commas, quotes, line breaks and backslashes are what a CSV file makes hard.",
+   "steps": [
+    {"read": {"table": "people"}},
+    {"read": {"table": "people", "where": [["name", "=", "two\nlines"]]}},
+    {"read": {"table": "people", "where": [["name", "=", ""]]}},
+    {"insert": {"table": "people", "values": {"id": 12, "name": "cr\rhere, and crlf\r\n"}}},
+    {"insert": {"table": "people", "values": {"id": 13, "name": "🙂 NULL"}}}]},
+  {"name": "like_matches_a_pattern", "steps": [
+    {"read": {"table": "people", "where": [["name", "like", "A%"]]}},
+    {"read": {"table": "people", "where": [["name", "like", "%o%"]]}},
+    {"read": {"table": "people", "where": [["name", "like", "_ola"]]}},
+    {"read": {"table": "people", "where": [["name", "like", "a%"]]}},
+    {"read": {"table": "people", "where": [["name", "like", "%"]]}},
+    {"read": {"table": "people", "where": [["name", "like", ""]]}}]},
+  {"name": "like_has_no_escape_character",
+   "about": "A backslash in a pattern is a backslash. PostgreSQL is asked for the same with ESCAPE ''.",
+   "steps": [
+    {"read": {"table": "people", "where": [["name", "like", "back\\%"]]}},
+    {"read": {"table": "people", "where": [["name", "like", "%\\%"]]}}]},
+  {"name": "like_reaches_across_a_line_break", "steps": [
+    {"read": {"table": "people", "where": [["name", "like", "two%lines"]]}},
+    {"read": {"table": "people", "where": [["name", "like", "two_lines"]]}}]},
+  {"name": "ilike_ignores_case_in_ascii", "steps": [
+    {"read": {"table": "people", "where": [["name", "ilike", "a%"]]}},
+    {"read": {"table": "people", "where": [["name", "ilike", "ZOLA"]]}}]},
+  {"name": "ilike_beyond_ascii",
+   "about": "ilike ignores case for letters beyond ASCII too: é% matches Émile.",
+   "steps": [
+    {"read": {"table": "people", "where": [["name", "ilike", "é%"]]}}]},
+  {"name": "ilike_second_lowercase_forms",
+   "about": "S has two lowercase forms, s and the long s ſ of older print. Σ has σ and ς, the form that ends a word.",
+   "shows": ["ilike-second-lowercase"],
+   "rows": {"people": [[1, "Congreſs"], [2, "Congress"], [3, "Σίσυφος"], [4, "ΣΊΣΥΦΟΣ"]]},
+   "steps": [
+    {"read": {"table": "people", "where": [["name", "ilike", "congress"]]}},
+    {"read": {"table": "people", "where": [["name", "ilike", "%σ"]]}}]},
+  {"name": "nul_character_in_text", "shows": ["nul-character"], "steps": [
+    {"insert": {"table": "people", "values": {"id": 12, "name": "a\u0000b"}}}]}
+ ]
+}

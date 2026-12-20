@@ -1,0 +1,56 @@
+{
+ "tables": [{"name": "books", "primary_key": ["id"], "unique": [["title", "author"]], "columns": [
+   {"name": "id", "type": "int"}, {"name": "title", "type": "text"},
+   {"name": "author", "type": "text"}, {"name": "year", "type": "int"}]}],
+ "rows": {"books": [
+   [1, "Dune", "Frank Herbert", 1965],
+   [2, "Stoner", "John Williams", 1965],
+   [3, "Ariel", "Sylvia Plath", 1965],
+   [4, "Emma", "Jane Austen", 1815]]},
+ "cases": [
+  {"name": "insert_a_row", "steps": [
+    {"insert": {"table": "books", "values": {"id": 5, "title": "Beloved", "author": "Toni Morrison", "year": 1987}}},
+    {"read": {"table": "books", "where": [["id", "=", 5]]}}]},
+  {"name": "insert_a_taken_primary_key_is_refused", "steps": [
+    {"insert": {"table": "books", "values": {"id": 1, "title": "Beloved", "author": "Toni Morrison", "year": 1987}}}]},
+  {"name": "insert_a_taken_unique_key_is_refused", "steps": [
+    {"insert": {"table": "books", "values": {"id": 5, "title": "Dune", "author": "Frank Herbert", "year": 2021}}},
+    {"insert": {"table": "books", "values": {"id": 5, "title": "Dune", "author": "Someone Else", "year": 2021}}}]},
+  {"name": "insert_many_rows", "steps": [
+    {"insert_many": {"table": "books", "rows": [
+      {"id": 5, "title": "Beloved", "author": "Toni Morrison", "year": 1987},
+      {"id": 6, "title": "Kafka on the Shore", "author": "Haruki Murakami", "year": 2002}]}},
+    {"insert_many": {"table": "books", "rows": []}}]},
+  {"name": "insert_many_is_all_or_nothing",
+   "about": "The second row's key is taken, so the first row is not written either.",
+   "steps": [
+    {"insert_many": {"table": "books", "rows": [
+      {"id": 5, "title": "Beloved", "author": "Toni Morrison", "year": 1987},
+      {"id": 1, "title": "Kafka on the Shore", "author": "Haruki Murakami", "year": 2002}]}},
+    {"insert_many": {"table": "books", "rows": [
+      {"id": 5, "title": "Beloved", "author": "Toni Morrison", "year": 1987},
+      {"id": 5, "title": "Kafka on the Shore", "author": "Haruki Murakami", "year": 2002}]}}]},
+  {"name": "update_some_rows", "steps": [
+    {"update": {"table": "books", "values": {"year": 1966}, "where": [["year", "=", 1965]]}},
+    {"update": {"table": "books", "values": {"year": 1966}, "where": [["year", "=", 1966]]}},
+    {"update": {"table": "books", "values": {"title": "Emma!", "year": 1816}, "where": [["id", "=", 4]]}}]},
+  {"name": "update_matching_no_row", "steps": [
+    {"update": {"table": "books", "values": {"year": 1}, "where": [["year", "=", 1]]}}]},
+  {"name": "update_into_a_taken_key_is_refused", "steps": [
+    {"update": {"table": "books", "values": {"id": 1}, "where": [["id", "=", 2]]}},
+    {"update": {"table": "books", "values": {"title": "Dune", "author": "Frank Herbert"}, "where": [["id", "=", 2]]}},
+    {"update": {"table": "books", "values": {"id": 9}, "where": [["year", "=", 1965]]}}]},
+  {"name": "update_every_row", "steps": [
+    {"update": {"table": "books", "values": {"year": 2000}}},
+    {"update": {"table": "books", "values": {"id": 1}}}]},
+  {"name": "update_a_key_to_itself", "steps": [
+    {"update": {"table": "books", "values": {"id": 1}, "where": [["id", "=", 1]]}}]},
+  {"name": "delete_some_rows", "steps": [
+    {"delete": {"table": "books", "where": [["year", "=", 1965]]}},
+    {"delete": {"table": "books", "where": [["year", "=", 1965]]}}]},
+  {"name": "delete_every_row", "steps": [
+    {"delete": {"table": "books"}},
+    {"count": {"table": "books"}},
+    {"insert": {"table": "books", "values": {"id": 1, "title": "Dune", "author": "Frank Herbert", "year": 1965}}}]}
+ ]
+}

@@ -1,0 +1,200 @@
+"""bidbms on CSV files. The one file in the suite that imports bidbms.
+
+What bidbms has is read from the installed package, not kept as a list here:
+a feature is built when the API for it is there. A feature that is there and
+raises an error nobody expects is a failure, never "not built".
+"""
+
+from __future__ import annotations
+
+import inspect
+import shutil
+import subprocess
+import tempfile
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import bidbms
+
+from ..shapes import (
+    SET_OPERATORS,
+    Count,
+    Delete,
+    Filter,
+    Insert,
+    InsertMany,
+    Number,
+    Outcome,
+    Read,
+    Rows,
+    Table,
+    Tables,
+    Update,
+    Value,
+    type_of,
+)
+from . import Engine
+
+STEP_METHODS = {
+    "insert": "insert",
+    "insert_many": "insert_many",
+    "update": "update",
+    "delete": "delete",
+    "read": "all",
+    "count": "count",
+    "order_by": "order_by",
+    "limit": "limit",
+    "join": "join",
+}
+OPERATOR_FEATURES = {
+    "=": "where",
+    "in": "where.in",
+    "like": "where.like",
+    "is distinct from": "where.distinct",
+}
+
+
+def _operators() -> set[str]:
+    try:
+        from bidbms import executor
+    except ImportError:
+        return set()
+    found = set(getattr(executor, "OPERATORS", ()))
+    for name in ("SET_OPERATORS", "NULL_OPERATORS", "DISTINCT_OPERATORS"):
+        found.update(getattr(executor, name, ()))
+    return found
+
+
+class Bidbms(Engine):
+    name = "bidbms"
+
+    def __init__(self) -> None:
+        self.folder: str | None = None
+        self.db: Any = None
+
+    def version(self) -> str:
+        root = Path(bidbms.__file__).resolve().parent
+        try:
+            found = subprocess.run(
+                ["git", "-C", str(root), "rev-parse", "--short", "HEAD"],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+        except (OSError, subprocess.CalledProcessError):
+            return "unknown"
+        return found.stdout.strip()
+
+    def features(self) -> frozenset[str]:
+        query = getattr(bidbms, "Query", None)
+        if query is None:
+            return frozenset()
+        have = {f for f, method in STEP_METHODS.items() if hasattr(query, method)}
+        operators = _operators()
+        have.update(f for op, f in OPERATOR_FEATURES.items() if op in operators)
+        if hasattr(bidbms.engine, "Column") and "is" in operators:
+            have.add("null")
+        if "nulls" in inspect.signature(query.order_by).parameters:
+            have.add("order_by.nulls")
+        have.update(f"type.{name}" for name in getattr(bidbms, "TYPES", ()))
+        return frozenset(have)
+
+    def start(self, tables: Sequence[Table]) -> None:
+        self.close()
+        self.folder = tempfile.mkdtemp(prefix="bidbms-conformance-")
+        self.db = bidbms.BIDBMS(Path(self.folder) / "data")
+        for table in tables:
+            columns = {
+                c.name: bidbms.engine.Column(c.type, nullable=True)
+                if c.nullable
+                else c.type
+                for c in table.columns
+            }
+            self.db.create_table(
+                table.name,
+                columns,
+                primary_key=table.primary_key,
+                unique=list(table.unique) or None,
+            )
+
+    def load(self, table: Table, rows: Sequence[Sequence[Value]]) -> None:
+        if rows:
+            names = table.names
+            self.db.table(table.name).insert_many([dict(zip(names, r)) for r in rows])
+
+    def close(self) -> None:
+        if self.folder is not None:
+            shutil.rmtree(self.folder, ignore_errors=True)
+            self.folder = None
+
+    def refusal(self, exc: Exception) -> str | None:
+        if isinstance(exc, bidbms.IntegrityError):
+            text = str(exc)
+            if text.startswith("Duplicate"):
+                return "duplicate_key"
+            return "null_not_allowed" if "NULL" in text else "integrity"
+        if isinstance(exc, TypeError):
+            return "wrong_type"
+        return "bad_request" if isinstance(exc, ValueError) else None
+
+    def _where(self, table: str, filters: Sequence[Filter]) -> Any:
+        query = self.db.table(table)
+        for column, op, value in filters:
+            query = query.where(
+                column, op, list(value) if op in SET_OPERATORS else value
+            )
+        return query
+
+    def _read(self, step: Read) -> Any:
+        query = self.db.table(step.table)
+        for table, a, b in step.joins:
+            query = query.join(table, on=(a, b))
+        for column, op, value in step.where:
+            query = query.where(
+                column, op, list(value) if op in SET_OPERATORS else value
+            )
+        query = query.select(*step.select)
+        for column, way, nulls in step.order_by:
+            if nulls == "last":
+                query = query.order_by(column, way)
+            else:
+                query = query.order_by(column, way, nulls=nulls)
+        if step.limit is not None:
+            query = query.limit(step.limit)
+        if step.offset is not None:
+            query = query.offset(step.offset)
+        return query
+
+    def do_read(self, step: Read, tables: Tables) -> Outcome:
+        columns = step.columns(tables)
+        types = tuple(type_of(tables, step.table, c) for c in columns)
+        rows = self._read(step).all()
+        return Rows(columns, types, tuple(tuple(r[c] for c in columns) for r in rows))
+
+    def do_count(self, step: Count, tables: Tables) -> Outcome:
+        return Number(self._where(step.table, step.where).count())
+
+    def do_insert(self, step: Insert, tables: Tables) -> Outcome:
+        self.db.table(step.table).insert(**step.values)
+        return Number(1)
+
+    def do_insert_many(self, step: InsertMany, tables: Tables) -> Outcome:
+        rows = [dict(row) for row in step.rows]
+        return Number(self.db.table(step.table).insert_many(rows))
+
+    def do_update(self, step: Update, tables: Tables) -> Outcome:
+        if not step.where:
+            return Number(self.db.table(step.table).update_all(**step.values))
+        return Number(self._where(step.table, step.where).update(**step.values))
+
+    def do_delete(self, step: Delete, tables: Tables) -> Outcome:
+        if not step.where:
+            return Number(self.db.table(step.table).delete_all())
+        return Number(self._where(step.table, step.where).delete())
+
+    def printed(self, step: Read | Count) -> tuple[str, list[Value]]:
+        """The SQL bidbms prints for a read or a count, with its values."""
+        if isinstance(step, Count):
+            return self._where(step.table, step.where).sql(count=True)
+        return self._read(step).sql()

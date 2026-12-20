@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import timedelta
 from decimal import Decimal
 
 from bidbms import BIDBMS
@@ -15,10 +15,10 @@ murakami = (
     .all()
 )
 for book in murakami:
-    if not book["lent_at"]:
+    if book["lent_at"] is None:
         print(f"At home: {book['title']} ({book['year']}, rating {book['rating']})")
     else:
-        due = date.fromisoformat(book["lent_at"]) + timedelta(days=LOAN_DAYS)
+        due = book["lent_at"] + timedelta(days=LOAN_DAYS)
         print(
             f"Lent out: {book['title']} "
             f"(rating {book['rating']}, due {due})"
@@ -40,7 +40,7 @@ for book in top_hardcovers:
     )
 
 recent_available = (
-    books.where("year", ">=", 1990).where("lent_at", "=", "")
+    books.where("year", ">=", 1990).where("lent_at", "is", None)
 )
 total_recent = recent_available.count()
 oldest_two = (
@@ -53,13 +53,13 @@ for book in oldest_two.all():
     print(f"  - {book['title']} — {book['author']} (copy {book['copy']})")
 
 next_due = (
-    books.where("lent_at", "!=", "")
+    books.where("lent_at", "is not", None)
     .order_by("lent_at")
     .select("title", "lent_at")
     .first()
 )
 if next_due is not None:
-    due = date.fromisoformat(next_due["lent_at"]) + timedelta(days=LOAN_DAYS)
+    due = next_due["lent_at"] + timedelta(days=LOAN_DAYS)
     print(f"\nNext book due: {next_due['title']} (due {due})")
 
 print("\nQuery plan (EXPLAIN ANALYZE):")

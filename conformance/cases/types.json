@@ -1,0 +1,54 @@
+{"cases": [
+  {"name": "int_reaches_both_64_bit_ends",
+   "tables": [{"name": "t", "primary_key": ["id"], "columns": [{"name": "id", "type": "int"}, {"name": "n", "type": "int"}]}],
+   "rows": {"t": [[1, 9223372036854775807], [2, -9223372036854775808], [3, 0], [4, -1]]},
+   "steps": [
+    {"read": {"table": "t", "order_by": [["n"], ["id"]]}},
+    {"read": {"table": "t", "where": [["n", ">", 0]]}},
+    {"read": {"table": "t", "where": [["n", "=", -9223372036854775808]]}}]},
+  {"name": "bool_filters_and_sorts",
+   "tables": [{"name": "t", "primary_key": ["id"], "columns": [{"name": "id", "type": "int"}, {"name": "b", "type": "bool"}]}],
+   "rows": {"t": [[1, true], [2, false], [3, true]]},
+   "steps": [
+    {"read": {"table": "t", "where": [["b", "=", true]]}},
+    {"read": {"table": "t", "where": [["b", "!=", true]]}},
+    {"read": {"table": "t", "order_by": [["b"], ["id"]]}},
+    {"update": {"table": "t", "values": {"b": false}, "where": [["id", "=", 1]]}}]},
+  {"name": "float_keeps_its_value",
+   "tables": [{"name": "t", "primary_key": ["id"], "columns": [{"name": "id", "type": "int"}, {"name": "f", "type": "float"}]}],
+   "rows": {"t": [[1, 0.1], [2, -2.25], [3, 1e300], [4, 5e-324], [5, 0.0], [6, 3.0]]},
+   "steps": [
+    {"read": {"table": "t", "order_by": [["f"], ["id"]]}},
+    {"read": {"table": "t", "where": [["f", "<", 0.0]]}},
+    {"read": {"table": "t", "where": [["f", "=", 0.1]]}},
+    {"insert": {"table": "t", "values": {"id": 7, "f": 0.30000000000000004}}}]},
+  {"name": "decimal_ignores_trailing_zeros",
+   "about": "1.10 and 1.1 are one number: both match = 1.1, and they tie when sorted.",
+   "tables": [{"name": "t", "primary_key": ["id"], "columns": [{"name": "id", "type": "int"}, {"name": "d", "type": "decimal"}]}],
+   "rows": {"t": [[1, "1.10"], [2, "1.1"], [3, "12345678901234567890.123456789"], [4, "-5.5"], [5, "0"]]},
+   "steps": [
+    {"read": {"table": "t", "where": [["d", "=", "1.1"]]}},
+    {"read": {"table": "t", "order_by": [["d"], ["id"]]}},
+    {"read": {"table": "t", "where": [["d", ">", "1.1"]]}}]},
+  {"name": "decimal_as_a_key_treats_equal_numbers_as_one",
+   "tables": [{"name": "t", "primary_key": ["d"], "columns": [{"name": "d", "type": "decimal"}]}],
+   "rows": {"t": [["1.10"]]},
+   "steps": [
+    {"insert": {"table": "t", "values": {"d": "1.1"}}},
+    {"insert": {"table": "t", "values": {"d": "1.11"}}}]},
+  {"name": "date_filters_and_sorts",
+   "tables": [{"name": "t", "primary_key": ["id"], "columns": [{"name": "id", "type": "int"}, {"name": "day", "type": "date"}]}],
+   "rows": {"t": [[1, "2000-02-29"], [2, "1970-01-01"], [3, "9999-12-31"], [4, "0001-01-01"]]},
+   "steps": [
+    {"read": {"table": "t", "order_by": [["day", "desc"], ["id"]]}},
+    {"read": {"table": "t", "where": [["day", ">=", "2000-02-29"]]}},
+    {"read": {"table": "t", "where": [["day", "=", "0001-01-01"]]}}]},
+  {"name": "instant_is_one_moment_in_any_zone",
+   "about": "Noon UTC and 7 a.m. in New York are the same instant, so they are equal and tie when sorted.",
+   "tables": [{"name": "t", "primary_key": ["id"], "columns": [{"name": "id", "type": "int"}, {"name": "at", "type": "instant"}]}],
+   "rows": {"t": [[1, "2026-03-01T12:00:00Z"], [2, "2026-03-01T07:00:00-05:00"], [3, "1970-01-01T00:00:00.000001Z"], [4, "2038-01-19T03:14:08Z"]]},
+   "steps": [
+    {"read": {"table": "t", "where": [["at", "=", "2026-03-01T12:00:00Z"]]}},
+    {"read": {"table": "t", "order_by": [["at"], ["id"]]}},
+    {"read": {"table": "t", "where": [["at", "<", "2026-03-01T13:00:00+01:00"]]}}]}
+]}

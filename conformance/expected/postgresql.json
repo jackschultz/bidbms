@@ -1,0 +1,4524 @@
+{
+ "cases": {
+  "a_comparison_with_a_null_cell_drops_the_row": {
+   "digest": "1c9b580b544d910a",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "lent_at",
+       "isbn"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "2026-03-01",
+        "9780441172719"
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "date",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "lent_at",
+       "isbn"
+      ],
+      "rows": [
+       [
+        3,
+        "Stoner",
+        "2026-01-15",
+        "9781590171998"
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "date",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "lent_at",
+       "isbn"
+      ],
+      "rows": [
+       [
+        3,
+        "Stoner",
+        "2026-01-15",
+        "9781590171998"
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "date",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "lent_at",
+       "isbn"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "2026-03-01",
+        "9780441172719"
+       ],
+       [
+        3,
+        "Stoner",
+        "2026-01-15",
+        "9781590171998"
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "date",
+       "text"
+      ]
+     }
+    },
+    {
+     "number": 1
+    }
+   ]
+  },
+  "a_unique_key_takes_many_nulls": {
+   "digest": "232a9221ee4280a9",
+   "outcomes": [
+    {
+     "number": 1
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "lent_at",
+       "isbn"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "2026-03-01",
+        "9780441172719"
+       ],
+       [
+        2,
+        "Emma",
+        null,
+        null
+       ],
+       [
+        3,
+        "Stoner",
+        "2026-01-15",
+        "9781590171998"
+       ],
+       [
+        4,
+        "Ariel",
+        null,
+        null
+       ],
+       [
+        5,
+        "Beloved",
+        null,
+        null
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "date",
+       "text"
+      ]
+     }
+    },
+    {
+     "refused": "duplicate_key"
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "lent_at",
+       "isbn"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "2026-03-01",
+        "9780441172719"
+       ],
+       [
+        2,
+        "Emma",
+        null,
+        null
+       ],
+       [
+        3,
+        "Stoner",
+        "2026-01-15",
+        "9781590171998"
+       ],
+       [
+        4,
+        "Ariel",
+        null,
+        null
+       ],
+       [
+        5,
+        "Beloved",
+        null,
+        null
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "date",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "an_empty_not_in_keeps_null_rows": {
+   "digest": "235c1a75f173998f",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "lent_at",
+       "isbn"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "2026-03-01",
+        "9780441172719"
+       ],
+       [
+        2,
+        "Emma",
+        null,
+        null
+       ],
+       [
+        3,
+        "Stoner",
+        "2026-01-15",
+        "9781590171998"
+       ],
+       [
+        4,
+        "Ariel",
+        null,
+        null
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "date",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "lent_at",
+       "isbn"
+      ],
+      "rows": [],
+      "types": [
+       "int",
+       "text",
+       "date",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "bool_filters_and_sorts": {
+   "digest": "b106aa94215515ba",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "b"
+      ],
+      "rows": [
+       [
+        1,
+        true
+       ],
+       [
+        3,
+        true
+       ]
+      ],
+      "types": [
+       "int",
+       "bool"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "b"
+      ],
+      "rows": [
+       [
+        2,
+        false
+       ]
+      ],
+      "types": [
+       "int",
+       "bool"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "b"
+      ],
+      "rows": [
+       [
+        2,
+        false
+       ],
+       [
+        1,
+        true
+       ],
+       [
+        3,
+        true
+       ]
+      ],
+      "types": [
+       "int",
+       "bool"
+      ]
+     }
+    },
+    {
+     "number": 1
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "b"
+      ],
+      "rows": [
+       [
+        1,
+        false
+       ],
+       [
+        2,
+        false
+       ],
+       [
+        3,
+        true
+       ]
+      ],
+      "types": [
+       "int",
+       "bool"
+      ]
+     }
+    }
+   ]
+  },
+  "count_rows": {
+   "digest": "6f4a21da6d045eb7",
+   "outcomes": [
+    {
+     "number": 6
+    },
+    {
+     "number": 3
+    },
+    {
+     "number": 0
+    }
+   ]
+  },
+  "date_filters_and_sorts": {
+   "digest": "54f96a08b5adf355",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "day"
+      ],
+      "rows": [
+       [
+        3,
+        "9999-12-31"
+       ],
+       [
+        1,
+        "2000-02-29"
+       ],
+       [
+        2,
+        "1970-01-01"
+       ],
+       [
+        4,
+        "0001-01-01"
+       ]
+      ],
+      "types": [
+       "int",
+       "date"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "day"
+      ],
+      "rows": [
+       [
+        1,
+        "2000-02-29"
+       ],
+       [
+        3,
+        "9999-12-31"
+       ]
+      ],
+      "types": [
+       "int",
+       "date"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "day"
+      ],
+      "rows": [
+       [
+        4,
+        "0001-01-01"
+       ]
+      ],
+      "types": [
+       "int",
+       "date"
+      ]
+     }
+    }
+   ]
+  },
+  "decimal_as_a_key_treats_equal_numbers_as_one": {
+   "digest": "9b8d6e1ce4f8cdc7",
+   "outcomes": [
+    {
+     "refused": "duplicate_key"
+    },
+    {
+     "rows": {
+      "columns": [
+       "d"
+      ],
+      "rows": [
+       [
+        "1.10"
+       ]
+      ],
+      "types": [
+       "decimal"
+      ]
+     }
+    },
+    {
+     "number": 1
+    },
+    {
+     "rows": {
+      "columns": [
+       "d"
+      ],
+      "rows": [
+       [
+        "1.10"
+       ],
+       [
+        "1.11"
+       ]
+      ],
+      "types": [
+       "decimal"
+      ]
+     }
+    }
+   ]
+  },
+  "decimal_ignores_trailing_zeros": {
+   "digest": "a1e7c27ab1cc5cf3",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "d"
+      ],
+      "rows": [
+       [
+        1,
+        "1.10"
+       ],
+       [
+        2,
+        "1.1"
+       ]
+      ],
+      "types": [
+       "int",
+       "decimal"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "d"
+      ],
+      "rows": [
+       [
+        4,
+        "-5.5"
+       ],
+       [
+        5,
+        "0"
+       ],
+       [
+        1,
+        "1.10"
+       ],
+       [
+        2,
+        "1.1"
+       ],
+       [
+        3,
+        "12345678901234567890.123456789"
+       ]
+      ],
+      "types": [
+       "int",
+       "decimal"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "d"
+      ],
+      "rows": [
+       [
+        3,
+        "12345678901234567890.123456789"
+       ]
+      ],
+      "types": [
+       "int",
+       "decimal"
+      ]
+     }
+    }
+   ]
+  },
+  "delete_every_row": {
+   "digest": "6c23399b5e9bc244",
+   "outcomes": [
+    {
+     "number": 4
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    },
+    {
+     "number": 0
+    },
+    {
+     "number": 1
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "Frank Herbert",
+        1965
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "delete_some_rows": {
+   "digest": "5c704553682f2cd8",
+   "outcomes": [
+    {
+     "number": 3
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        4,
+        "Emma",
+        "Jane Austen",
+        1815
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    },
+    {
+     "number": 0
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        4,
+        "Emma",
+        "Jane Austen",
+        1815
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "equals_null_is_refused": {
+   "digest": "0859d379e4be530c",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "lent_at",
+       "isbn"
+      ],
+      "rows": [],
+      "types": [
+       "int",
+       "text",
+       "date",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "lent_at",
+       "isbn"
+      ],
+      "rows": [],
+      "types": [
+       "int",
+       "text",
+       "date",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "lent_at",
+       "isbn"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "2026-03-01",
+        "9780441172719"
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "date",
+       "text"
+      ]
+     }
+    },
+    {
+     "number": 0
+    }
+   ]
+  },
+  "float_keeps_its_value": {
+   "digest": "b57e9cf0cde5f38d",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "f"
+      ],
+      "rows": [
+       [
+        2,
+        -2.25
+       ],
+       [
+        5,
+        0.0
+       ],
+       [
+        4,
+        5e-324
+       ],
+       [
+        1,
+        0.1
+       ],
+       [
+        6,
+        3.0
+       ],
+       [
+        3,
+        1e+300
+       ]
+      ],
+      "types": [
+       "int",
+       "float"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "f"
+      ],
+      "rows": [
+       [
+        2,
+        -2.25
+       ]
+      ],
+      "types": [
+       "int",
+       "float"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "f"
+      ],
+      "rows": [
+       [
+        1,
+        0.1
+       ]
+      ],
+      "types": [
+       "int",
+       "float"
+      ]
+     }
+    },
+    {
+     "number": 1
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "f"
+      ],
+      "rows": [
+       [
+        1,
+        0.1
+       ],
+       [
+        2,
+        -2.25
+       ],
+       [
+        3,
+        1e+300
+       ],
+       [
+        4,
+        5e-324
+       ],
+       [
+        5,
+        0.0
+       ],
+       [
+        6,
+        3.0
+       ],
+       [
+        7,
+        0.30000000000000004
+       ]
+      ],
+      "types": [
+       "int",
+       "float"
+      ]
+     }
+    }
+   ]
+  },
+  "ilike_beyond_ascii": {
+   "digest": "16f84081272a58df",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        4,
+        "\u00c9mile"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "ilike_ignores_case_in_ascii": {
+   "digest": "283239cf26bb5a88",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        3,
+        "Austen"
+       ],
+       [
+        6,
+        "a,b"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        1,
+        "Zola"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "ilike_second_lowercase_forms": {
+   "digest": "b0337327b8183c9b",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        2,
+        "Congress"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        4,
+        "\u03a3\u038a\u03a3\u03a5\u03a6\u039f\u03a3"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "insert_a_row": {
+   "digest": "5b45e5fe0a61b7ee",
+   "outcomes": [
+    {
+     "number": 1
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "Frank Herbert",
+        1965
+       ],
+       [
+        2,
+        "Stoner",
+        "John Williams",
+        1965
+       ],
+       [
+        3,
+        "Ariel",
+        "Sylvia Plath",
+        1965
+       ],
+       [
+        4,
+        "Emma",
+        "Jane Austen",
+        1815
+       ],
+       [
+        5,
+        "Beloved",
+        "Toni Morrison",
+        1987
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        5,
+        "Beloved",
+        "Toni Morrison",
+        1987
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "insert_a_taken_primary_key_is_refused": {
+   "digest": "e8f68d8d77db6611",
+   "outcomes": [
+    {
+     "refused": "duplicate_key"
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "Frank Herbert",
+        1965
+       ],
+       [
+        2,
+        "Stoner",
+        "John Williams",
+        1965
+       ],
+       [
+        3,
+        "Ariel",
+        "Sylvia Plath",
+        1965
+       ],
+       [
+        4,
+        "Emma",
+        "Jane Austen",
+        1815
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "insert_a_taken_unique_key_is_refused": {
+   "digest": "d6670ec6a6d2f711",
+   "outcomes": [
+    {
+     "refused": "duplicate_key"
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "Frank Herbert",
+        1965
+       ],
+       [
+        2,
+        "Stoner",
+        "John Williams",
+        1965
+       ],
+       [
+        3,
+        "Ariel",
+        "Sylvia Plath",
+        1965
+       ],
+       [
+        4,
+        "Emma",
+        "Jane Austen",
+        1815
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    },
+    {
+     "number": 1
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "Frank Herbert",
+        1965
+       ],
+       [
+        2,
+        "Stoner",
+        "John Williams",
+        1965
+       ],
+       [
+        3,
+        "Ariel",
+        "Sylvia Plath",
+        1965
+       ],
+       [
+        4,
+        "Emma",
+        "Jane Austen",
+        1815
+       ],
+       [
+        5,
+        "Dune",
+        "Someone Else",
+        2021
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "insert_many_is_all_or_nothing": {
+   "digest": "582a94d05aca88ae",
+   "outcomes": [
+    {
+     "refused": "duplicate_key"
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "Frank Herbert",
+        1965
+       ],
+       [
+        2,
+        "Stoner",
+        "John Williams",
+        1965
+       ],
+       [
+        3,
+        "Ariel",
+        "Sylvia Plath",
+        1965
+       ],
+       [
+        4,
+        "Emma",
+        "Jane Austen",
+        1815
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    },
+    {
+     "refused": "duplicate_key"
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "Frank Herbert",
+        1965
+       ],
+       [
+        2,
+        "Stoner",
+        "John Williams",
+        1965
+       ],
+       [
+        3,
+        "Ariel",
+        "Sylvia Plath",
+        1965
+       ],
+       [
+        4,
+        "Emma",
+        "Jane Austen",
+        1815
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "insert_many_rows": {
+   "digest": "35d2ff10c02fc80e",
+   "outcomes": [
+    {
+     "number": 2
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "Frank Herbert",
+        1965
+       ],
+       [
+        2,
+        "Stoner",
+        "John Williams",
+        1965
+       ],
+       [
+        3,
+        "Ariel",
+        "Sylvia Plath",
+        1965
+       ],
+       [
+        4,
+        "Emma",
+        "Jane Austen",
+        1815
+       ],
+       [
+        5,
+        "Beloved",
+        "Toni Morrison",
+        1987
+       ],
+       [
+        6,
+        "Kafka on the Shore",
+        "Haruki Murakami",
+        2002
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    },
+    {
+     "number": 0
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "Frank Herbert",
+        1965
+       ],
+       [
+        2,
+        "Stoner",
+        "John Williams",
+        1965
+       ],
+       [
+        3,
+        "Ariel",
+        "Sylvia Plath",
+        1965
+       ],
+       [
+        4,
+        "Emma",
+        "Jane Austen",
+        1815
+       ],
+       [
+        5,
+        "Beloved",
+        "Toni Morrison",
+        1987
+       ],
+       [
+        6,
+        "Kafka on the Shore",
+        "Haruki Murakami",
+        2002
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "instant_is_one_moment_in_any_zone": {
+   "digest": "1a0a43cf9325efd5",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "at"
+      ],
+      "rows": [
+       [
+        1,
+        "2026-03-01T12:00:00Z"
+       ],
+       [
+        2,
+        "2026-03-01T12:00:00Z"
+       ]
+      ],
+      "types": [
+       "int",
+       "instant"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "at"
+      ],
+      "rows": [
+       [
+        3,
+        "1970-01-01T00:00:00.000001Z"
+       ],
+       [
+        1,
+        "2026-03-01T12:00:00Z"
+       ],
+       [
+        2,
+        "2026-03-01T12:00:00Z"
+       ],
+       [
+        4,
+        "2038-01-19T03:14:08Z"
+       ]
+      ],
+      "types": [
+       "int",
+       "instant"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "at"
+      ],
+      "rows": [
+       [
+        3,
+        "1970-01-01T00:00:00.000001Z"
+       ]
+      ],
+      "types": [
+       "int",
+       "instant"
+      ]
+     }
+    }
+   ]
+  },
+  "int_reaches_both_64_bit_ends": {
+   "digest": "7ac4420e8bb86b54",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "n"
+      ],
+      "rows": [
+       [
+        2,
+        -9223372036854775808
+       ],
+       [
+        4,
+        -1
+       ],
+       [
+        3,
+        0
+       ],
+       [
+        1,
+        9223372036854775807
+       ]
+      ],
+      "types": [
+       "int",
+       "int"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "n"
+      ],
+      "rows": [
+       [
+        1,
+        9223372036854775807
+       ]
+      ],
+      "types": [
+       "int",
+       "int"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "n"
+      ],
+      "rows": [
+       [
+        2,
+        -9223372036854775808
+       ]
+      ],
+      "types": [
+       "int",
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "is_distinct_from_treats_null_as_a_value": {
+   "digest": "74c5da510b9c1a73",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "lent_at",
+       "isbn"
+      ],
+      "rows": [
+       [
+        2,
+        "Emma",
+        null,
+        null
+       ],
+       [
+        3,
+        "Stoner",
+        "2026-01-15",
+        "9781590171998"
+       ],
+       [
+        4,
+        "Ariel",
+        null,
+        null
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "date",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "lent_at",
+       "isbn"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "2026-03-01",
+        "9780441172719"
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "date",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "lent_at",
+       "isbn"
+      ],
+      "rows": [
+       [
+        2,
+        "Emma",
+        null,
+        null
+       ],
+       [
+        4,
+        "Ariel",
+        null,
+        null
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "date",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "lent_at",
+       "isbn"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "2026-03-01",
+        "9780441172719"
+       ],
+       [
+        3,
+        "Stoner",
+        "2026-01-15",
+        "9781590171998"
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "date",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "is_null_and_is_not_null": {
+   "digest": "0c5496a8d2fdaf49",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "lent_at",
+       "isbn"
+      ],
+      "rows": [
+       [
+        2,
+        "Emma",
+        null,
+        null
+       ],
+       [
+        4,
+        "Ariel",
+        null,
+        null
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "date",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "lent_at",
+       "isbn"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "2026-03-01",
+        "9780441172719"
+       ],
+       [
+        3,
+        "Stoner",
+        "2026-01-15",
+        "9781590171998"
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "date",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "lent_at",
+       "isbn"
+      ],
+      "rows": [],
+      "types": [
+       "int",
+       "text",
+       "date",
+       "text"
+      ]
+     }
+    },
+    {
+     "number": 2
+    }
+   ]
+  },
+  "join_drops_a_row_with_no_match": {
+   "digest": "0e956411e8164e72",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "books.id",
+       "books.title",
+       "books.author_id",
+       "authors.id",
+       "authors.name"
+      ],
+      "rows": [
+       [
+        1,
+        "Emma",
+        1,
+        1,
+        "Jane Austen"
+       ],
+       [
+        2,
+        "Dune",
+        2,
+        2,
+        "Frank Herbert"
+       ],
+       [
+        3,
+        "Persuasion",
+        1,
+        1,
+        "Jane Austen"
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "int",
+       "int",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "join_two_tables": {
+   "digest": "6f04d2c6c89cd28f",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "books.title",
+       "authors.name"
+      ],
+      "rows": [
+       [
+        "Emma",
+        "Jane Austen"
+       ],
+       [
+        "Dune",
+        "Frank Herbert"
+       ],
+       [
+        "Persuasion",
+        "Jane Austen"
+       ]
+      ],
+      "types": [
+       "text",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "join_with_a_filter": {
+   "digest": "20be07e9e9c39680",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "books.title"
+      ],
+      "rows": [
+       [
+        "Emma"
+       ],
+       [
+        "Persuasion"
+       ]
+      ],
+      "types": [
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "like_has_no_escape_character": {
+   "digest": "eb64bc7dd93cfc28",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        9,
+        "back\\slash"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        9,
+        "back\\slash"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "like_matches_a_pattern": {
+   "digest": "9b86428bdde14b61",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        3,
+        "Austen"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        1,
+        "Zola"
+       ],
+       [
+        2,
+        "bell hooks"
+       ],
+       [
+        8,
+        "two\nlines"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        1,
+        "Zola"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        6,
+        "a,b"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        1,
+        "Zola"
+       ],
+       [
+        2,
+        "bell hooks"
+       ],
+       [
+        3,
+        "Austen"
+       ],
+       [
+        4,
+        "\u00c9mile"
+       ],
+       [
+        5,
+        ""
+       ],
+       [
+        6,
+        "a,b"
+       ],
+       [
+        7,
+        "say \"hi\""
+       ],
+       [
+        8,
+        "two\nlines"
+       ],
+       [
+        9,
+        "back\\slash"
+       ],
+       [
+        10,
+        " leading space"
+       ],
+       [
+        11,
+        "100%"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        5,
+        ""
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "like_reaches_across_a_line_break": {
+   "digest": "3298b1c8b0355816",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        8,
+        "two\nlines"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        8,
+        "two\nlines"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "limit_after_a_filter": {
+   "digest": "d5f8a4f4bd90eb89",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        3,
+        "Ariel",
+        "Sylvia Plath",
+        1965
+       ],
+       [
+        2,
+        "Stoner",
+        "John Williams",
+        1965
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "limit_and_offset": {
+   "digest": "9ae28c3ff2d9a7dd",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        5,
+        "Kafka on the Shore",
+        "Haruki Murakami",
+        2002
+       ],
+       [
+        6,
+        "Beloved",
+        "Toni Morrison",
+        1987
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        6,
+        "Beloved",
+        "Toni Morrison",
+        1987
+       ],
+       [
+        1,
+        "Dune",
+        "Frank Herbert",
+        1965
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        5,
+        "Kafka on the Shore",
+        "Haruki Murakami",
+        2002
+       ],
+       [
+        6,
+        "Beloved",
+        "Toni Morrison",
+        1987
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "not_in_drops_null_rows": {
+   "digest": "52feb771d07255bd",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "lent_at",
+       "isbn"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "2026-03-01",
+        "9780441172719"
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "date",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "lent_at",
+       "isbn"
+      ],
+      "rows": [
+       [
+        3,
+        "Stoner",
+        "2026-01-15",
+        "9781590171998"
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "date",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "nul_character_in_text": {
+   "digest": "2b622f16264ac066",
+   "outcomes": [
+    {
+     "refused": "bad_value"
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        1,
+        "Zola"
+       ],
+       [
+        2,
+        "bell hooks"
+       ],
+       [
+        3,
+        "Austen"
+       ],
+       [
+        4,
+        "\u00c9mile"
+       ],
+       [
+        5,
+        ""
+       ],
+       [
+        6,
+        "a,b"
+       ],
+       [
+        7,
+        "say \"hi\""
+       ],
+       [
+        8,
+        "two\nlines"
+       ],
+       [
+        9,
+        "back\\slash"
+       ],
+       [
+        10,
+        " leading space"
+       ],
+       [
+        11,
+        "100%"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "null_into_a_not_null_column_is_refused": {
+   "digest": "c6ab7f0d5282938f",
+   "outcomes": [
+    {
+     "refused": "null_not_allowed"
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "lent_at",
+       "isbn"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "2026-03-01",
+        "9780441172719"
+       ],
+       [
+        2,
+        "Emma",
+        null,
+        null
+       ],
+       [
+        3,
+        "Stoner",
+        "2026-01-15",
+        "9781590171998"
+       ],
+       [
+        4,
+        "Ariel",
+        null,
+        null
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "date",
+       "text"
+      ]
+     }
+    },
+    {
+     "refused": "null_not_allowed"
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "lent_at",
+       "isbn"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "2026-03-01",
+        "9780441172719"
+       ],
+       [
+        2,
+        "Emma",
+        null,
+        null
+       ],
+       [
+        3,
+        "Stoner",
+        "2026-01-15",
+        "9781590171998"
+       ],
+       [
+        4,
+        "Ariel",
+        null,
+        null
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "date",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "null_reads_back_as_null": {
+   "digest": "ec44902059e06a20",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "lent_at",
+       "isbn"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "2026-03-01",
+        "9780441172719"
+       ],
+       [
+        2,
+        "Emma",
+        null,
+        null
+       ],
+       [
+        3,
+        "Stoner",
+        "2026-01-15",
+        "9781590171998"
+       ],
+       [
+        4,
+        "Ariel",
+        null,
+        null
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "date",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "nulls_sort_first_when_asked": {
+   "digest": "e7f18e08beffab2f",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "title",
+       "lent_at"
+      ],
+      "rows": [
+       [
+        "Emma",
+        null
+       ],
+       [
+        "Ariel",
+        null
+       ],
+       [
+        "Stoner",
+        "2026-01-15"
+       ],
+       [
+        "Dune",
+        "2026-03-01"
+       ]
+      ],
+      "types": [
+       "text",
+       "date"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "title",
+       "lent_at"
+      ],
+      "rows": [
+       [
+        "Emma",
+        null
+       ],
+       [
+        "Ariel",
+        null
+       ],
+       [
+        "Dune",
+        "2026-03-01"
+       ],
+       [
+        "Stoner",
+        "2026-01-15"
+       ]
+      ],
+      "types": [
+       "text",
+       "date"
+      ]
+     }
+    }
+   ]
+  },
+  "nulls_sort_last_in_both_directions": {
+   "digest": "2ddff71eb37e9318",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "title",
+       "lent_at"
+      ],
+      "rows": [
+       [
+        "Stoner",
+        "2026-01-15"
+       ],
+       [
+        "Dune",
+        "2026-03-01"
+       ],
+       [
+        "Emma",
+        null
+       ],
+       [
+        "Ariel",
+        null
+       ]
+      ],
+      "types": [
+       "text",
+       "date"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "title",
+       "lent_at"
+      ],
+      "rows": [
+       [
+        "Dune",
+        "2026-03-01"
+       ],
+       [
+        "Stoner",
+        "2026-01-15"
+       ],
+       [
+        "Emma",
+        null
+       ],
+       [
+        "Ariel",
+        null
+       ]
+      ],
+      "types": [
+       "text",
+       "date"
+      ]
+     }
+    }
+   ]
+  },
+  "order_by_a_column_with_ties": {
+   "digest": "bb1157fc22322311",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        4,
+        "Emma",
+        "Jane Austen",
+        1815
+       ],
+       [
+        1,
+        "Dune",
+        "Frank Herbert",
+        1965
+       ],
+       [
+        2,
+        "Stoner",
+        "John Williams",
+        1965
+       ],
+       [
+        3,
+        "Ariel",
+        "Sylvia Plath",
+        1965
+       ],
+       [
+        6,
+        "Beloved",
+        "Toni Morrison",
+        1987
+       ],
+       [
+        5,
+        "Kafka on the Shore",
+        "Haruki Murakami",
+        2002
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        5,
+        "Kafka on the Shore",
+        "Haruki Murakami",
+        2002
+       ],
+       [
+        6,
+        "Beloved",
+        "Toni Morrison",
+        1987
+       ],
+       [
+        1,
+        "Dune",
+        "Frank Herbert",
+        1965
+       ],
+       [
+        2,
+        "Stoner",
+        "John Williams",
+        1965
+       ],
+       [
+        3,
+        "Ariel",
+        "Sylvia Plath",
+        1965
+       ],
+       [
+        4,
+        "Emma",
+        "Jane Austen",
+        1815
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "order_by_text": {
+   "digest": "236efa3bd27405a5",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "title"
+      ],
+      "rows": [
+       [
+        "Ariel"
+       ],
+       [
+        "Beloved"
+       ],
+       [
+        "Dune"
+       ],
+       [
+        "Emma"
+       ],
+       [
+        "Kafka on the Shore"
+       ],
+       [
+        "Stoner"
+       ]
+      ],
+      "types": [
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "author"
+      ],
+      "rows": [
+       [
+        "Toni Morrison"
+       ],
+       [
+        "Sylvia Plath"
+       ],
+       [
+        "John Williams"
+       ],
+       [
+        "Jane Austen"
+       ],
+       [
+        "Haruki Murakami"
+       ],
+       [
+        "Frank Herbert"
+       ]
+      ],
+      "types": [
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "order_by_two_columns": {
+   "digest": "21f22c42b47a453f",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        5,
+        "Kafka on the Shore",
+        "Haruki Murakami",
+        2002
+       ],
+       [
+        6,
+        "Beloved",
+        "Toni Morrison",
+        1987
+       ],
+       [
+        1,
+        "Dune",
+        "Frank Herbert",
+        1965
+       ],
+       [
+        2,
+        "Stoner",
+        "John Williams",
+        1965
+       ],
+       [
+        3,
+        "Ariel",
+        "Sylvia Plath",
+        1965
+       ],
+       [
+        4,
+        "Emma",
+        "Jane Austen",
+        1815
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        4,
+        "Emma",
+        "Jane Austen",
+        1815
+       ],
+       [
+        3,
+        "Ariel",
+        "Sylvia Plath",
+        1965
+       ],
+       [
+        2,
+        "Stoner",
+        "John Williams",
+        1965
+       ],
+       [
+        1,
+        "Dune",
+        "Frank Herbert",
+        1965
+       ],
+       [
+        6,
+        "Beloved",
+        "Toni Morrison",
+        1987
+       ],
+       [
+        5,
+        "Kafka on the Shore",
+        "Haruki Murakami",
+        2002
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "select_some_columns": {
+   "digest": "6530e5638dd49d9b",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "title",
+       "year"
+      ],
+      "rows": [
+       [
+        "Dune",
+        1965
+       ],
+       [
+        "Stoner",
+        1965
+       ],
+       [
+        "Ariel",
+        1965
+       ],
+       [
+        "Emma",
+        1815
+       ],
+       [
+        "Kafka on the Shore",
+        2002
+       ],
+       [
+        "Beloved",
+        1987
+       ]
+      ],
+      "types": [
+       "text",
+       "int"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "year",
+       "title",
+       "id"
+      ],
+      "rows": [
+       [
+        1815,
+        "Emma",
+        4
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "text_keeps_hard_characters": {
+   "digest": "29143f553d2e1d84",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        1,
+        "Zola"
+       ],
+       [
+        2,
+        "bell hooks"
+       ],
+       [
+        3,
+        "Austen"
+       ],
+       [
+        4,
+        "\u00c9mile"
+       ],
+       [
+        5,
+        ""
+       ],
+       [
+        6,
+        "a,b"
+       ],
+       [
+        7,
+        "say \"hi\""
+       ],
+       [
+        8,
+        "two\nlines"
+       ],
+       [
+        9,
+        "back\\slash"
+       ],
+       [
+        10,
+        " leading space"
+       ],
+       [
+        11,
+        "100%"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        8,
+        "two\nlines"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        5,
+        ""
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    },
+    {
+     "number": 1
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        1,
+        "Zola"
+       ],
+       [
+        2,
+        "bell hooks"
+       ],
+       [
+        3,
+        "Austen"
+       ],
+       [
+        4,
+        "\u00c9mile"
+       ],
+       [
+        5,
+        ""
+       ],
+       [
+        6,
+        "a,b"
+       ],
+       [
+        7,
+        "say \"hi\""
+       ],
+       [
+        8,
+        "two\nlines"
+       ],
+       [
+        9,
+        "back\\slash"
+       ],
+       [
+        10,
+        " leading space"
+       ],
+       [
+        11,
+        "100%"
+       ],
+       [
+        12,
+        "cr\rhere, and crlf\r\n"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    },
+    {
+     "number": 1
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        1,
+        "Zola"
+       ],
+       [
+        2,
+        "bell hooks"
+       ],
+       [
+        3,
+        "Austen"
+       ],
+       [
+        4,
+        "\u00c9mile"
+       ],
+       [
+        5,
+        ""
+       ],
+       [
+        6,
+        "a,b"
+       ],
+       [
+        7,
+        "say \"hi\""
+       ],
+       [
+        8,
+        "two\nlines"
+       ],
+       [
+        9,
+        "back\\slash"
+       ],
+       [
+        10,
+        " leading space"
+       ],
+       [
+        11,
+        "100%"
+       ],
+       [
+        12,
+        "cr\rhere, and crlf\r\n"
+       ],
+       [
+        13,
+        "\ud83d\ude42 NULL"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "text_sorts_by_character_code": {
+   "digest": "3b0cea7056aae6ec",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "name"
+      ],
+      "rows": [
+       [
+        ""
+       ],
+       [
+        " leading space"
+       ],
+       [
+        "100%"
+       ],
+       [
+        "Austen"
+       ],
+       [
+        "Zola"
+       ],
+       [
+        "a,b"
+       ],
+       [
+        "back\\slash"
+       ],
+       [
+        "bell hooks"
+       ],
+       [
+        "say \"hi\""
+       ],
+       [
+        "two\nlines"
+       ],
+       [
+        "\u00c9mile"
+       ]
+      ],
+      "types": [
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "name"
+      ],
+      "rows": [
+       [
+        "\u00c9mile"
+       ],
+       [
+        "two\nlines"
+       ],
+       [
+        "say \"hi\""
+       ],
+       [
+        "bell hooks"
+       ],
+       [
+        "back\\slash"
+       ],
+       [
+        "a,b"
+       ],
+       [
+        "Zola"
+       ],
+       [
+        "Austen"
+       ],
+       [
+        "100%"
+       ],
+       [
+        " leading space"
+       ],
+       [
+        ""
+       ]
+      ],
+      "types": [
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "update_a_key_to_itself": {
+   "digest": "e2366a5cfeef2ac1",
+   "outcomes": [
+    {
+     "number": 1
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "Frank Herbert",
+        1965
+       ],
+       [
+        2,
+        "Stoner",
+        "John Williams",
+        1965
+       ],
+       [
+        3,
+        "Ariel",
+        "Sylvia Plath",
+        1965
+       ],
+       [
+        4,
+        "Emma",
+        "Jane Austen",
+        1815
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "update_every_row": {
+   "digest": "dc5db5064561c626",
+   "outcomes": [
+    {
+     "number": 4
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "Frank Herbert",
+        2000
+       ],
+       [
+        2,
+        "Stoner",
+        "John Williams",
+        2000
+       ],
+       [
+        3,
+        "Ariel",
+        "Sylvia Plath",
+        2000
+       ],
+       [
+        4,
+        "Emma",
+        "Jane Austen",
+        2000
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    },
+    {
+     "refused": "duplicate_key"
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "Frank Herbert",
+        2000
+       ],
+       [
+        2,
+        "Stoner",
+        "John Williams",
+        2000
+       ],
+       [
+        3,
+        "Ariel",
+        "Sylvia Plath",
+        2000
+       ],
+       [
+        4,
+        "Emma",
+        "Jane Austen",
+        2000
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "update_into_a_taken_key_is_refused": {
+   "digest": "ac628ee22fe0cff1",
+   "outcomes": [
+    {
+     "refused": "duplicate_key"
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "Frank Herbert",
+        1965
+       ],
+       [
+        2,
+        "Stoner",
+        "John Williams",
+        1965
+       ],
+       [
+        3,
+        "Ariel",
+        "Sylvia Plath",
+        1965
+       ],
+       [
+        4,
+        "Emma",
+        "Jane Austen",
+        1815
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    },
+    {
+     "refused": "duplicate_key"
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "Frank Herbert",
+        1965
+       ],
+       [
+        2,
+        "Stoner",
+        "John Williams",
+        1965
+       ],
+       [
+        3,
+        "Ariel",
+        "Sylvia Plath",
+        1965
+       ],
+       [
+        4,
+        "Emma",
+        "Jane Austen",
+        1815
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    },
+    {
+     "refused": "duplicate_key"
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "Frank Herbert",
+        1965
+       ],
+       [
+        2,
+        "Stoner",
+        "John Williams",
+        1965
+       ],
+       [
+        3,
+        "Ariel",
+        "Sylvia Plath",
+        1965
+       ],
+       [
+        4,
+        "Emma",
+        "Jane Austen",
+        1815
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "update_matching_no_row": {
+   "digest": "9121d080926fe455",
+   "outcomes": [
+    {
+     "number": 0
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "Frank Herbert",
+        1965
+       ],
+       [
+        2,
+        "Stoner",
+        "John Williams",
+        1965
+       ],
+       [
+        3,
+        "Ariel",
+        "Sylvia Plath",
+        1965
+       ],
+       [
+        4,
+        "Emma",
+        "Jane Austen",
+        1815
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "update_some_rows": {
+   "digest": "6b02d6cd5d333b6e",
+   "outcomes": [
+    {
+     "number": 3
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "Frank Herbert",
+        1966
+       ],
+       [
+        2,
+        "Stoner",
+        "John Williams",
+        1966
+       ],
+       [
+        3,
+        "Ariel",
+        "Sylvia Plath",
+        1966
+       ],
+       [
+        4,
+        "Emma",
+        "Jane Austen",
+        1815
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    },
+    {
+     "number": 3
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "Frank Herbert",
+        1966
+       ],
+       [
+        2,
+        "Stoner",
+        "John Williams",
+        1966
+       ],
+       [
+        3,
+        "Ariel",
+        "Sylvia Plath",
+        1966
+       ],
+       [
+        4,
+        "Emma",
+        "Jane Austen",
+        1815
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    },
+    {
+     "number": 1
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "Frank Herbert",
+        1966
+       ],
+       [
+        2,
+        "Stoner",
+        "John Williams",
+        1966
+       ],
+       [
+        3,
+        "Ariel",
+        "Sylvia Plath",
+        1966
+       ],
+       [
+        4,
+        "Emma!",
+        "Jane Austen",
+        1816
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "update_to_and_from_null": {
+   "digest": "49b3fa3e3f56f2bc",
+   "outcomes": [
+    {
+     "number": 1
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "lent_at",
+       "isbn"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        null,
+        "9780441172719"
+       ],
+       [
+        2,
+        "Emma",
+        null,
+        null
+       ],
+       [
+        3,
+        "Stoner",
+        "2026-01-15",
+        "9781590171998"
+       ],
+       [
+        4,
+        "Ariel",
+        null,
+        null
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "date",
+       "text"
+      ]
+     }
+    },
+    {
+     "number": 3
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "lent_at",
+       "isbn"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "2026-04-01",
+        "9780441172719"
+       ],
+       [
+        2,
+        "Emma",
+        "2026-04-01",
+        null
+       ],
+       [
+        3,
+        "Stoner",
+        "2026-01-15",
+        "9781590171998"
+       ],
+       [
+        4,
+        "Ariel",
+        "2026-04-01",
+        null
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "date",
+       "text"
+      ]
+     }
+    },
+    {
+     "number": 2
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "lent_at",
+       "isbn"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "2026-04-01",
+        "9780441172719"
+       ],
+       [
+        3,
+        "Stoner",
+        "2026-01-15",
+        "9781590171998"
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "date",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "where_equal": {
+   "digest": "f41cfea8a6818cc1",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "Frank Herbert",
+        1965
+       ],
+       [
+        2,
+        "Stoner",
+        "John Williams",
+        1965
+       ],
+       [
+        3,
+        "Ariel",
+        "Sylvia Plath",
+        1965
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "where_filters_are_anded": {
+   "digest": "df375059306e78db",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        3,
+        "Ariel",
+        "Sylvia Plath",
+        1965
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "where_in_a_list": {
+   "digest": "fb05602f74726a5a",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        4,
+        "Emma",
+        "Jane Austen",
+        1815
+       ],
+       [
+        5,
+        "Kafka on the Shore",
+        "Haruki Murakami",
+        2002
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        4,
+        "Emma",
+        "Jane Austen",
+        1815
+       ],
+       [
+        5,
+        "Kafka on the Shore",
+        "Haruki Murakami",
+        2002
+       ],
+       [
+        6,
+        "Beloved",
+        "Toni Morrison",
+        1987
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "Frank Herbert",
+        1965
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "where_in_an_empty_list": {
+   "digest": "8a47fd5768a720d9",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "Frank Herbert",
+        1965
+       ],
+       [
+        2,
+        "Stoner",
+        "John Williams",
+        1965
+       ],
+       [
+        3,
+        "Ariel",
+        "Sylvia Plath",
+        1965
+       ],
+       [
+        4,
+        "Emma",
+        "Jane Austen",
+        1815
+       ],
+       [
+        5,
+        "Kafka on the Shore",
+        "Haruki Murakami",
+        2002
+       ],
+       [
+        6,
+        "Beloved",
+        "Toni Morrison",
+        1987
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    },
+    {
+     "number": 6
+    }
+   ]
+  },
+  "where_less_and_more": {
+   "digest": "6197c870bdecc9ca",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        4,
+        "Emma",
+        "Jane Austen",
+        1815
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "Frank Herbert",
+        1965
+       ],
+       [
+        2,
+        "Stoner",
+        "John Williams",
+        1965
+       ],
+       [
+        3,
+        "Ariel",
+        "Sylvia Plath",
+        1965
+       ],
+       [
+        4,
+        "Emma",
+        "Jane Austen",
+        1815
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        5,
+        "Kafka on the Shore",
+        "Haruki Murakami",
+        2002
+       ],
+       [
+        6,
+        "Beloved",
+        "Toni Morrison",
+        1987
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        5,
+        "Kafka on the Shore",
+        "Haruki Murakami",
+        2002
+       ],
+       [
+        6,
+        "Beloved",
+        "Toni Morrison",
+        1987
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "where_not_equal": {
+   "digest": "9ee41b3d28fc5557",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        4,
+        "Emma",
+        "Jane Austen",
+        1815
+       ],
+       [
+        5,
+        "Kafka on the Shore",
+        "Haruki Murakami",
+        2002
+       ],
+       [
+        6,
+        "Beloved",
+        "Toni Morrison",
+        1987
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "where_on_text_compares_by_character_code": {
+   "digest": "d029f6cea234928d",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        "Frank Herbert",
+        1965
+       ],
+       [
+        3,
+        "Ariel",
+        "Sylvia Plath",
+        1965
+       ],
+       [
+        6,
+        "Beloved",
+        "Toni Morrison",
+        1987
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "year"
+      ],
+      "rows": [
+       [
+        2,
+        "Stoner",
+        "John Williams",
+        1965
+       ],
+       [
+        4,
+        "Emma",
+        "Jane Austen",
+        1815
+       ],
+       [
+        5,
+        "Kafka on the Shore",
+        "Haruki Murakami",
+        2002
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    }
+   ]
+  }
+ },
+ "engine": "postgresql",
+ "version": "18.7"
+}

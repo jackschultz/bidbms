@@ -1,0 +1,29 @@
+{
+ "tables": [
+  {"name": "authors", "primary_key": ["id"], "columns": [{"name": "id", "type": "int"}, {"name": "name", "type": "text"}]},
+  {"name": "books", "primary_key": ["id"], "columns": [
+    {"name": "id", "type": "int"}, {"name": "title", "type": "text"}, {"name": "author_id", "type": "int"}]}],
+ "cases": [
+  {"name": "join_two_tables",
+   "rows": {
+    "authors": [[1, "Jane Austen"], [2, "Frank Herbert"], [3, "Toni Morrison"]],
+    "books": [[1, "Emma", 1], [2, "Dune", 2], [3, "Persuasion", 1], [4, "Stoner", 9]]},
+   "steps": [
+    {"read": {"table": "books", "joins": [{"table": "authors", "on": ["books.author_id", "authors.id"]}],
+              "select": ["books.title", "authors.name"], "order_by": [["books.id"], ["authors.id"]]}}]},
+  {"name": "join_drops_a_row_with_no_match",
+   "about": "Stoner's author is not in authors, and Toni Morrison has no book here. An inner join answers with neither.",
+   "rows": {
+    "authors": [[1, "Jane Austen"], [2, "Frank Herbert"], [3, "Toni Morrison"]],
+    "books": [[1, "Emma", 1], [2, "Dune", 2], [3, "Persuasion", 1], [4, "Stoner", 9]]},
+   "steps": [
+    {"read": {"table": "books", "joins": [{"table": "authors", "on": ["books.author_id", "authors.id"]}]}}]},
+  {"name": "join_with_a_filter",
+   "rows": {
+    "authors": [[1, "Jane Austen"], [2, "Frank Herbert"], [3, "Toni Morrison"]],
+    "books": [[1, "Emma", 1], [2, "Dune", 2], [3, "Persuasion", 1], [4, "Stoner", 9]]},
+   "steps": [
+    {"read": {"table": "books", "joins": [{"table": "authors", "on": ["authors.id", "books.author_id"]}],
+              "select": ["books.title"], "where": [["authors.name", "=", "Jane Austen"]]}}]}
+ ]
+}

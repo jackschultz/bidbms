@@ -1,0 +1,66 @@
+{
+ "tables": [{"name": "books", "primary_key": ["id"], "unique": [["title", "author"]], "columns": [
+   {"name": "id", "type": "int"}, {"name": "title", "type": "text"},
+   {"name": "author", "type": "text"}, {"name": "year", "type": "int"}]}],
+ "rows": {"books": [
+   [1, "Dune", "Frank Herbert", 1965],
+   [2, "Stoner", "John Williams", 1965],
+   [3, "Ariel", "Sylvia Plath", 1965],
+   [4, "Emma", "Jane Austen", 1815],
+   [5, "Kafka on the Shore", "Haruki Murakami", 2002],
+   [6, "Beloved", "Toni Morrison", 1987]]},
+ "cases": [
+  {"name": "where_equal", "steps": [
+    {"read": {"table": "books", "where": [["year", "=", 1965]]}},
+    {"read": {"table": "books", "where": [["year", "=", 1]]}}]},
+  {"name": "where_not_equal", "steps": [
+    {"read": {"table": "books", "where": [["year", "!=", 1965]]}}]},
+  {"name": "where_less_and_more", "steps": [
+    {"read": {"table": "books", "where": [["year", "<", 1965]]}},
+    {"read": {"table": "books", "where": [["year", "<=", 1965]]}},
+    {"read": {"table": "books", "where": [["year", ">", 1965]]}},
+    {"read": {"table": "books", "where": [["year", ">=", 1987]]}}]},
+  {"name": "where_on_text_compares_by_character_code", "steps": [
+    {"read": {"table": "books", "where": [["title", "<", "E"]]}},
+    {"read": {"table": "books", "where": [["title", ">=", "Emma"]]}}]},
+  {"name": "where_filters_are_anded", "steps": [
+    {"read": {"table": "books", "where": [["year", "=", 1965], ["author", "=", "Sylvia Plath"]]}},
+    {"read": {"table": "books", "where": [["year", "=", 1965], ["year", "!=", 1965]]}}]},
+  {"name": "where_in_a_list", "steps": [
+    {"read": {"table": "books", "where": [["year", "in", [1815, 2002]]]}},
+    {"read": {"table": "books", "where": [["year", "not in", [1965]]]}},
+    {"read": {"table": "books", "where": [["title", "in", ["Dune", "Nothing"]]]}}]},
+  {"name": "where_in_an_empty_list",
+   "about": "An empty list makes no comparison: in [] matches no row and not in [] matches every row.",
+   "steps": [
+    {"read": {"table": "books", "where": [["year", "in", []]]}},
+    {"read": {"table": "books", "where": [["year", "not in", []]]}},
+    {"count": {"table": "books", "where": [["year", "not in", []]]}}]},
+  {"name": "select_some_columns", "steps": [
+    {"read": {"table": "books", "select": ["title", "year"]}},
+    {"read": {"table": "books", "select": ["year", "title", "id"], "where": [["id", "=", 4]]}}]},
+  {"name": "order_by_a_column_with_ties",
+   "about": "Three books share 1965. SQL leaves their order open, so the rows are compared as a bag and the years as a list.",
+   "steps": [
+    {"read": {"table": "books", "order_by": [["year"]]}},
+    {"read": {"table": "books", "order_by": [["year", "desc"]]}}]},
+  {"name": "order_by_two_columns", "steps": [
+    {"read": {"table": "books", "order_by": [["year", "desc"], ["id", "asc"]]}},
+    {"read": {"table": "books", "order_by": [["year", "asc"], ["id", "desc"]]}}]},
+  {"name": "order_by_text", "steps": [
+    {"read": {"table": "books", "select": ["title"], "order_by": [["title"], ["id"]]}},
+    {"read": {"table": "books", "select": ["author"], "order_by": [["author", "desc"], ["id"]]}}]},
+  {"name": "limit_and_offset", "steps": [
+    {"read": {"table": "books", "order_by": [["year", "desc"], ["id"]], "limit": 2}},
+    {"read": {"table": "books", "order_by": [["year", "desc"], ["id"]], "limit": 2, "offset": 1}},
+    {"read": {"table": "books", "order_by": [["id"]], "offset": 4}},
+    {"read": {"table": "books", "order_by": [["id"]], "limit": 0}},
+    {"read": {"table": "books", "order_by": [["id"]], "limit": 10, "offset": 10}}]},
+  {"name": "limit_after_a_filter", "steps": [
+    {"read": {"table": "books", "where": [["year", "=", 1965]], "order_by": [["id", "desc"]], "limit": 2}}]},
+  {"name": "count_rows", "steps": [
+    {"count": {"table": "books"}},
+    {"count": {"table": "books", "where": [["year", "=", 1965]]}},
+    {"count": {"table": "books", "where": [["year", "=", 1]]}}]}
+ ]
+}

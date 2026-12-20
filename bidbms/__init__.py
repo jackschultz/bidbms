@@ -1,4 +1,12 @@
-from .engine import BIDBMS, IntegrityError, Query, Sequence
+from .engine import BIDBMS, Column, IntegrityError, Query, Sequence
 from .types import TYPES, ColumnType
 
-__all__ = ["BIDBMS", "ColumnType", "IntegrityError", "Query", "Sequence", "TYPES"]
+__all__ = [
+    "BIDBMS",
+    "Column",
+    "ColumnType",
+    "IntegrityError",
+    "Query",
+    "Sequence",
+    "TYPES",
+]

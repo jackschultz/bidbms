@@ -10,7 +10,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 
-from bidbms import BIDBMS, IntegrityError
+from bidbms import BIDBMS, Column, IntegrityError
 
 ROW_COUNT = 1_000_000
 BATCH_SIZE = 10_000
@@ -31,20 +31,19 @@ def main() -> None:
         db.create_table(
             "books",
             {
-                "id": "int",
+                "id": Column("int", default=item_numbers),
                 "title": "text",
                 "author": "text",
                 "year": "int",
-                "copy": "int",
+                "copy": Column("int", default=1),
                 "hardcover": "bool",
                 "rating": "decimal",
                 "acquired_on": "date",
                 "added_at": "instant",
-                "lent_at": "text",
+                "lent_at": Column("date", nullable=True, default=None),
             },
             primary_key="id",
             unique=[("title", "author", "copy")],
-            defaults={"id": item_numbers, "copy": 1, "lent_at": ""},
         )
         parsed_seed = [
             {
@@ -55,7 +54,11 @@ def main() -> None:
                 "rating": Decimal(row["rating"]),
                 "acquired_on": date.fromisoformat(row["acquired_on"]),
                 "added_at": datetime.fromisoformat(row["added_at"]),
-                "lent_at": row["lent_at"],
+                "lent_at": (
+                    date.fromisoformat(row["lent_at"])
+                    if row["lent_at"]
+                    else None
+                ),
             }
             for row in seed
         ]
@@ -88,7 +91,7 @@ def main() -> None:
 
         print("\n--- Query execution pipeline (1,000,000 rows) ---")
         books = db.table("books")
-        base = books.where("year", ">=", 1990).where("lent_at", "=", "")
+        base = books.where("year", ">=", 1990).where("lent_at", "is", None)
 
         q_limit = base.limit(2).select("title", "author", "copy")
         q_unsorted_offset = (
@@ -136,7 +139,7 @@ def main() -> None:
                 rating=Decimal("4.50"),
                 acquired_on=bench_date,
                 added_at=bench_instant,
-                lent_at="",
+                lent_at=None,
             )
             insert_times.append(time.perf_counter() - t0)
             assert row["id"] == ROW_COUNT + run + 1
@@ -161,7 +164,7 @@ def main() -> None:
                     rating=Decimal("4.95"),
                     acquired_on=bench_date,
                     added_at=bench_instant,
-                    lent_at="",
+                    lent_at=None,
                 )
             except IntegrityError:
                 dup_times.append(time.perf_counter() - t0)
@@ -186,7 +189,7 @@ def main() -> None:
                 "rating": Decimal("4.25"),
                 "acquired_on": bench_date,
                 "added_at": bench_instant,
-                "lent_at": "",
+                "lent_at": None,
             }
             for i in range(BATCH_SIZE)
         ]
@@ -202,7 +205,7 @@ def main() -> None:
         size_before_update = csv_path.stat().st_size
         update_times: list[float] = []
         for run in range(RUNS):
-            new_date = "2026-12-05" if run % 2 == 0 else ""
+            new_date = date(2026, 12, 5) if run % 2 == 0 else None
             t0 = time.perf_counter()
             changed = (
                 db.table("books")

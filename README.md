@@ -2,7 +2,7 @@
 
 `bidbms` (Bigish Database Management System) is a database management system built step by step in Python for the databases series on [bigishdata.com](https://bigishdata.com). It is written for learning how databases work, not for storing real data.
 
-Requires Python 3.11 or newer, using only the standard library.
+Requires Python 3.13 or newer, using only the standard library.
 
 ## Posts
 
@@ -17,6 +17,7 @@ Requires Python 3.11 or newer, using only the standard library.
 | [How Auto-Increment IDs Work (and Building Database Sequences From Scratch)](https://www.youtube.com/watch?v=DORlyRXJVN4) | `boring-ids-and-sequences` | Standalone `Sequence` class (`next`, `current`, `set`), `_sequences.csv` (`name,last_value,is_called`), column `defaults` in `_structure.csv`, sequenced-PK uniqueness safeguard, zero burned IDs on failed writes, and single-scan taken-ID skipping |
 | [How a Database Executes a Query](https://www.youtube.com/watch?v=BB13SBSUTt4) | `query-execution-pipeline` | Iterator-model execution engine in `bidbms/executor.py` (`PlanNode`, `Scan`, `Filter`, `Sort`, `Offset`, `Limit`, `Project`, `Count`, `Analyze`, 10-operator `OPERATORS`), `.order_by()`, `.limit()`, `.offset()`, `.first()`, `.count()`, `.explain(analyze=True)`, and 1M-row execution benchmarks |
 | [Building a Strict Database Type System in Python](https://www.youtube.com/watch?v=WHWrpGGfU1Q) | `data-types` | Strict scalar type registry in `bidbms/types.py` (`ColumnType`, `TYPES`) with seven types (`int`, `text`, `bool`, `float`, `decimal`, `date`, `instant`), CSV boundary validation/parsing/sorting, `_sequences.is_called` upgraded to `bool`, and `books` schema migration (`hardcover`, `rating`, `acquired_on`, `added_at`) |
+| [Adding NULL to Our Python Database](https://www.youtube.com/watch?v=nm5THnsSIcE) | `null-values` | `Column(type, nullable=..., default=...)` specs (`NOT NULL` by default), PostgreSQL-style CSV quoting (`csv.QUOTE_NOTNULL`, empty cell = `NULL`, `""` = empty string), three-valued filter comparisons (`is`, `is not`, `is distinct from`, `is not distinct from`), `NULLS LAST` sorting in both directions, nullable `UNIQUE` keys with non-nullable `PRIMARY KEY`, and `Query.copy_from_csv()` |
 
 ## Quick start
 
@@ -29,7 +30,7 @@ PYTHONPATH=.. python3 update.py
 PYTHONPATH=.. python3 query.py
 ```
 
-`create.py` creates `data/_structure.csv`, `data/_keys.csv`, `data/_sequences.csv`, and `data/books.csv` beside `library-app/`. It creates the `item_numbers` sequence and a `books` table using canonical string type names (`int`, `text`, `bool`, `decimal`, `date`, `instant`), with `id` taking its default from `item_numbers` (`defaults={"id": item_numbers, "copy": 1, "lent_at": ""}`), `unique=[("title", "author", "copy")]`, and loads twelve book copies from `library-app/books.csv` without giving them ids. `data/` is gitignored and does not have to live inside the repository — pass any folder path to `BIDBMS(...)`. `query.py` checks Haruki Murakami's books in year order, lists top-rated hardcovers (`hardcover=True`, `rating >= Decimal("4.50")`), prints the two oldest available books from 1990 onward alongside their total count, finds the next lent-out book due, and prints the query's `explain(analyze=True)` plan.
+`create.py` creates `data/_structure.csv`, `data/_keys.csv`, `data/_sequences.csv`, and `data/books.csv` beside `library-app/`. It creates the `item_numbers` sequence and a `books` table using canonical string type names (`int`, `text`, `bool`, `decimal`, `date`, `instant`) and `Column(...)` declarations (`id` defaulting from `item_numbers`, `copy` defaulting to `1`, and `lent_at` as `Column("date", nullable=True, default=None)`), `unique=[("title", "author", "copy")]`, and bulk-loads twelve book copies from `library-app/books.csv` via `copy_from_csv("books.csv")` without giving them ids. `data/` is gitignored and does not have to live inside the repository — pass any folder path to `BIDBMS(...)`. `query.py` checks Haruki Murakami's books in year order, lists top-rated hardcovers (`hardcover=True`, `rating >= Decimal("4.50")`), prints the two oldest available books (`lent_at IS NULL`) from 1990 onward alongside their total count, finds the next lent-out book due (`lent_at IS NOT NULL`), and prints the query's `explain(analyze=True)` plan.
 
 `update.py` marks *Kafka on the Shore* (`id=6`) returned, lends out both copies of *Lonesome Dove*, returns copy 2 (`id=2`), and deletes *The Unconsoled* (`id=12`), after which `query.py` shows all three Murakami books at home. `item_numbers` stays at `last_value=12, is_called=true`: `current()` returns 12 and the next book left without an id gets 13, not the freed 12. To measure the query execution pipeline alongside inserts, uniqueness scans, updates, and deletes on a 1,000,000-row CSV table (in a temporary folder), run `PYTHONPATH=.. python3 benchmark.py`.
 
@@ -37,12 +38,13 @@ PYTHONPATH=.. python3 query.py
 
 ## Engine API
 
-`bidbms` exposes `BIDBMS`, `Query`, `Sequence`, `IntegrityError`, `ColumnType`, and `TYPES`:
+`bidbms` exposes `BIDBMS`, `Column`, `Query`, `Sequence`, `IntegrityError`, `ColumnType`, and `TYPES`:
 
 | Method | Behavior |
 |---|---|
 | `BIDBMS(data_dir)` | Points at a database folder (`str` or `Path`) without reading or creating files yet. |
-| `db.create_table(table, columns, *, primary_key, unique=None, defaults=None)` | Takes column names mapped to strict canonical type strings (`"int"`, `"text"`, `"bool"`, `"float"`, `"decimal"`, `"date"`, `"instant"`), a required `primary_key` (single column name or composite tuple), an optional `unique` list of column names or composite tuples, and optional `defaults` mapping column names to sequences or typed literal values; creates `<table>.csv` and appends its columns to `_structure.csv` and its keys to `_keys.csv`. |
+| `Column(type, *, nullable=False, default=...)` | Declares one column's canonical type string, nullability (`NOT NULL` by default), and optional default (a `Sequence`, typed literal, or `None` when `nullable=True`). A bare type string like `"text"` is shorthand for `Column("text")`. |
+| `db.create_table(table, columns, *, primary_key, unique=None)` | Takes column names mapped to canonical type strings or `Column(...)` specs, a required non-nullable `primary_key` (single column name or composite tuple), and an optional `unique` list of column names or composite tuples; creates `<table>.csv` and appends its columns to `_structure.csv` and its keys to `_keys.csv`. |
 | `seq = db.create_sequence(name, *, start=1)` | Adds a named counter (`name,last_value,is_called` starting at `start,false`) to `_sequences.csv` and returns a `Sequence`. No table owns it. |
 | `seq = db.sequence(name)` | Returns a `Sequence` for an existing counter without reading disk yet. |
 | `seq.next()` | Advances the counter and returns its next value (`last_value` on the first call, `last_value + 1` after that). It does not look at any table. |
@@ -51,8 +53,9 @@ PYTHONPATH=.. python3 query.py
 | `q = db.table(table)` | Returns an immutable `Query` bound to `table` without reading disk yet. |
 | `q.insert(**values)` | Validates table, columns, types, and primary-key / `unique` constraints (raising `IntegrityError` on clashes), fills each column left to a sequence default with the next free number, appends one row to `<table>.csv`, and returns it as a `dict`, filled values included. |
 | `q.insert_many(rows)` | Validates an iterable of row `dict`s and all primary-key / `unique` constraints (within the batch and against existing rows), fills defaults the same way with one counter write for the batch, appends all rows in one file open, and returns the `int` count inserted. |
-| `q.where(column, op, value)` | Records a `(column, op, value)` filter (`=`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not in`, `like`, `ilike`) and returns a new `Query` without touching disk. |
-| `q.order_by(column, direction="asc")` | Records a sort key (`"asc"` or `"desc"`, chainable for multi-column sorting) and returns a new `Query` without touching disk. |
+| `q.copy_from_csv(path)` | Bulk-loads a CSV file using PostgreSQL's `COPY ... CSV` quoting rule (unquoted empty cell = `NULL`, `""` = empty text; header may omit defaulted columns) through `insert_many`, returning the `int` count inserted. |
+| `q.where(column, op, value)` | Records a `(column, op, value)` filter (`=`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not in`, `like`, `ilike`, `is`, `is not`, `is distinct from`, `is not distinct from`) and returns a new `Query` without touching disk. |
+| `q.order_by(column, direction="asc", *, nulls="last")` | Records a sort key (`"asc"` or `"desc"`, `nulls="last"` by default or `"first"`, chainable for multi-column sorting) and returns a new `Query` without touching disk. |
 | `q.limit(n)` / `q.offset(n)` | Records a non-negative row limit or skip count and returns a new `Query` without touching disk. |
 | `q.select(*columns)` | Records selected column names (or `"*"` for all columns) and returns a new `Query` without touching disk. Required before `.all()`, `.first()`, `.sql()`, and `.explain()`. |
 | `q.sql(*, count=False)` | Formats the query's attributes as a `SELECT` (or `SELECT COUNT(*)` when `count=True`) in a `(sql_string, params)` tuple, for reading, without touching disk. Nothing runs it. |
@@ -66,11 +69,13 @@ Notes:
 
 - Table and column names use lowercase letters, digits, and underscores, starting with a letter, and cannot be Python keywords.
 - `_structure`, `_keys`, and `_sequences` can be queried with `db.table(...)` and cannot be modified directly.
-- Every table must declare a `primary_key` (single column or composite tuple). `_structure.csv` holds each column's type and default (blank for no default, `nextval(<sequence>)` for a sequence, an integer literal, or a SQL single-quoted string literal such as `''`), and `_keys.csv` holds every key, one row per column: `table,constraint,kind,position,column`. A table's primary key is constraint 1 with kind `primary`, each `unique` rule after it has kind `unique`, and `position` gives a column's place in its key. If the primary key is one column filled from a sequence, `create_table` requires a `unique` rule on other columns (a rule that includes the filled column is unique because of the sequence alone).
-- `IntegrityError` (a `ValueError` subclass, named after PEP 249's exception) is raised when an `insert`, `insert_many`, `update`, or `update_all` would repeat a primary key or `unique` key.
+- Every table must declare a non-nullable `primary_key` (single column or composite tuple). `_structure.csv` holds `table,column,type,nullable,default` (unquoted empty cell for no default, `null` for `default=None`, `nextval(<sequence>)` for a sequence, a SQL single-quoted string literal such as `''` or `'null'` for text defaults, or the type's canonical CSV value for other types), and `_keys.csv` holds every key, one row per column: `table,constraint,kind,position,column`. A table's primary key is constraint 1 with kind `primary`, each `unique` rule after it has kind `unique` (any key containing a `NULL` is never a duplicate), and `position` gives a column's place in its key. If the primary key is one column filled from a sequence, `create_table` requires a `unique` rule on other columns (a rule that includes the filled column is unique because of the sequence alone).
+- `IntegrityError` (a `ValueError` subclass, named after PEP 249's exception) is raised when an `insert`, `insert_many`, `update`, or `update_all` violates a `NOT NULL`, primary key, or `unique` constraint.
+- Columns are `NOT NULL` by default, and nullable is separate from optional: `Column("date", nullable=True)` requires an explicit value (including `None`) on insert unless `default=None` is also declared. On disk, CSV uses PostgreSQL's `COPY ... CSV` rule: an unquoted empty cell is `NULL`, `""` is empty text, and all other cells use minimal quoting (read via `csv.QUOTE_NOTNULL` with exact column-count checks).
+- Comparisons against a `NULL` cell evaluate to `NULL` (dropped by `WHERE`, including `!=` and non-empty `not in`; empty `not in []` makes no comparison and keeps `NULL` rows). Comparing with `None` using `=`, `!=`, `<`, `<=`, `>`, `>=`, `like`, `ilike`, or placing `None` in an `in`/`not in` list raises `ValueError` (both at execution and in `.sql()`). Use `is` / `is not` (taking only `None`) or `is distinct from` / `is not distinct from` (taking either a typed value or `None`). Sorting places `NULLS LAST` in both `ASC` and `DESC` by default (`nulls="first"` overrides, and `.sql()` always prints `NULLS LAST` / `NULLS FIRST`).
 - Sequences live in `_sequences.csv` (`name,last_value,is_called`), and a sequence is never a key. A sequence default hands out the next free number at or after its next candidate (`last_value + 1` once called, `last_value` before the first call): the insert's one read of the table, which checks keys, also collects the numbers the column already holds at or above that candidate, and filling skips them. A value you supply is checked only by the keys and never moves the counter. A refused write leaves the counter alone. The counter is written with `os.replace` before rows are appended, so a crash in between leaves a gap, never a repeated number.
 - Query building (`db.table`, `.where`, `.order_by`, `.limit`, `.offset`, `.select`, `repr(q)`, `q.sql()`) touches zero files; validation runs when a terminal method executes.
-- `bidbms/executor.py` holds the query planner and iterator-model plan nodes (`Scan`, `Filter`, `Sort`, `Offset`, `Limit`, `Project`, `Count`, `Analyze`) plus the plain-function `OPERATORS` registry (`=`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not in`, `like`, `ilike`). Every node exposes `open()`, `next()`, and `close()`. `Scan` prunes unused columns early and tracks bytes read from the CSV file; `Sort` and `Count` are blocking nodes that pull every matching row before returning their first result.
+- `bidbms/executor.py` holds the query planner and iterator-model plan nodes (`Scan`, `Filter`, `Sort`, `Offset`, `Limit`, `Project`, `Count`, `Analyze`) plus the plain-function `OPERATORS` and three-valued `NULLABLE_OPERATORS` registries (`=`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not in`, `like`, `ilike`, `is`, `is not`, `is distinct from`, `is not distinct from`). Every node exposes `open()`, `next()`, and `close()`. `Scan` prunes unused columns early and tracks bytes read from the CSV file; `Sort` and `Count` are blocking nodes that pull every matching row before returning their first result.
 - `.insert(...)`, `.insert_many(...)`, `.update_all(...)`, and `.delete_all()` refuse any `.where(...)`; `.update(...)` and `.delete()` require at least one `.where(...)`. All write methods and `.count()` refuse `.select(...)`, `.order_by(...)`, `.limit(...)`, and `.offset(...)`.
 - `.all()`, `.first()`, `.sql()`, and `.explain()` require `.select(...)` (pass `.select("*")` for all columns) unless `count=True`.
 - `.sql()` writes table and column names as given, not checked against `_structure.csv` or quoted, so a name that is an SQL keyword, such as `table` or `order`, gives SQL that PostgreSQL and SQLite reject.
@@ -91,6 +96,12 @@ Run the unit test suite from the repository root (all tests run in temporary fol
 ```sh
 python3 -m unittest discover -s tests
 ```
+
+`python3 -m conformance` runs the same cases on bidbms, SQLite and PostgreSQL, and reports where bidbms answers differently, with PostgreSQL as the reference. A case is data written against the API, so it can exist before bidbms can run it. [conformance/README.md](conformance/README.md) says what "the same answer" means, and [conformance/DIFFERENCES.md](conformance/DIFFERENCES.md) lists each difference the suite has found and why it is there.
+
+## Benchmarks
+
+`python3 -m bench` times bidbms against SQLite, and PostgreSQL when it's running, from 1,000 to 1,000,000 rows, and checks every answer. [bench/README.md](bench/README.md) says what is measured and how it's kept fair.
 
 ## Contributing and license
 
