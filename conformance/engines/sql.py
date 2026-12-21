@@ -2,8 +2,9 @@
 
 The SQL says everything out loud and leaves nothing to a system's defaults:
 every column is named, text sorts by character code, NULLs are placed, and
-LIKE has no escape character. A default that differs between two systems
-would otherwise show up as a difference between engines.
+LIKE has no escape character. A foreign key says what a delete or an update
+of the row it points at does: both are refused. A default that differs
+between two systems would otherwise show up as a difference between engines.
 """
 
 from __future__ import annotations
@@ -40,7 +41,10 @@ from . import Engine, Unavailable
 
 STEPS = ("insert", "insert_many", "update", "delete", "read", "count")
 QUERY = ("where", "where.in", "where.distinct", "order_by", "order_by.nulls")
-SQL_FEATURES = frozenset((*STEPS, *QUERY, "limit", "join", "null"))
+SQL_FEATURES = frozenset(
+    (*STEPS, *QUERY, "limit", "join", "join.left", "null", "foreign_key")
+)
+JOIN_WORDS = {"inner": "JOIN", "left": "LEFT JOIN"}
 
 
 def q(name: str) -> str:
@@ -102,6 +106,11 @@ class SqlEngine(Engine):
             ]
             parts.append(f"PRIMARY KEY ({', '.join(map(q, table.primary_key))})")
             parts += [f"UNIQUE ({', '.join(map(q, u))})" for u in table.unique]
+            parts += [
+                f"FOREIGN KEY ({q(column)}) REFERENCES {q(parent)} ({q(key)}) "
+                "ON DELETE RESTRICT ON UPDATE RESTRICT"
+                for column, parent, key in table.foreign_keys
+            ]
             body = ", ".join(parts)
             self.execute(f"CREATE TABLE {q(table.name)} ({body}){self.table_suffix}")
 
@@ -192,9 +201,9 @@ class SqlEngine(Engine):
         else:
             select = [q(c) for c in columns]
         sql = f"SELECT {', '.join(select)} FROM {q(step.table)}"
-        for table, a, b in step.joins:
-            left, right = (self._ref(step.table, c, True) for c in (a, b))
-            sql += f" JOIN {q(table)} ON {left} = {right}"
+        for join in step.joins:
+            left, right = (self._ref(step.table, c, True) for c in join.on)
+            sql += f" {JOIN_WORDS[join.kind]} {q(join.table)} ON {left} = {right}"
         where, params = self._where(tables, step.table, step.where, joined)
         sql += where
         if step.order_by:
@@ -250,7 +259,14 @@ class Sqlite(SqlEngine):
     }
 
     def __init__(self) -> None:
-        self.db = sqlite3.connect(":memory:", isolation_level=None)
+        self.db = self._connect()
+
+    @staticmethod
+    def _connect() -> sqlite3.Connection:
+        db = sqlite3.connect(":memory:", isolation_level=None)
+        # SQLite checks foreign keys only on a connection that asks for it
+        db.execute("PRAGMA foreign_keys = ON")
+        return db
 
     def version(self) -> str:
         return sqlite3.sqlite_version
@@ -260,7 +276,7 @@ class Sqlite(SqlEngine):
 
     def reset(self) -> None:
         self.db.close()
-        self.db = sqlite3.connect(":memory:", isolation_level=None)
+        self.db = self._connect()
 
     def close(self) -> None:
         self.db.close()
@@ -317,6 +333,8 @@ class Sqlite(SqlEngine):
             return "duplicate_key"
         if "NOT NULL constraint failed" in text:
             return "null_not_allowed"
+        if "FOREIGN KEY constraint failed" in text:
+            return "foreign_key"
         return "wrong_type" if "cannot store" in text else "integrity"
 
 
@@ -325,6 +343,8 @@ DEFAULT_DSN = "host=/tmp/bidbms-bench-pg port=5434 user=postgres dbname=postgres
 SQLSTATES = {
     "23505": "duplicate_key",
     "23502": "null_not_allowed",
+    "23503": "foreign_key",
+    "23001": "foreign_key",  # what RESTRICT raises from PostgreSQL 18
     "22P02": "wrong_type",
     "42804": "wrong_type",
 }

@@ -110,6 +110,150 @@
     }
    ]
   },
+  "a_null_foreign_key_is_not_checked": {
+   "digest": "f4b95bb6e11ca521",
+   "outcomes": [
+    {
+     "number": 1
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "series_id"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        1
+       ],
+       [
+        2,
+        "Emma",
+        null
+       ],
+       [
+        3,
+        "Stoner",
+        null
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "int"
+      ]
+     }
+    },
+    {
+     "refused": "foreign_key"
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "series_id"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        1
+       ],
+       [
+        2,
+        "Emma",
+        null
+       ],
+       [
+        3,
+        "Stoner",
+        null
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "int"
+      ]
+     }
+    },
+    {
+     "refused": "foreign_key"
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    },
+    {
+     "number": 1
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "series_id"
+      ],
+      "rows": [
+       [
+        1,
+        "Dune",
+        null
+       ],
+       [
+        2,
+        "Emma",
+        null
+       ],
+       [
+        3,
+        "Stoner",
+        null
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "int"
+      ]
+     }
+    },
+    {
+     "number": 1
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
   "a_unique_key_takes_many_nulls": {
    "digest": "232a9221ee4280a9",
    "outcomes": [
@@ -381,6 +525,108 @@
     }
    ]
   },
+  "change_a_friend_with_loans_to_a_taken_id": {
+   "digest": "b27e54ae0e2dc88a",
+   "outcomes": [
+    {
+     "refused": "duplicate_key"
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        1,
+        "Paul Beatty"
+       ],
+       [
+        2,
+        "Kazuo Ishiguro"
+       ],
+       [
+        3,
+        "Haruki Murakami"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "change_the_id_of_a_friend_with_loans": {
+   "digest": "6d32e8686c7872df",
+   "outcomes": [
+    {
+     "refused": "foreign_key"
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        1,
+        "Paul Beatty"
+       ],
+       [
+        2,
+        "Kazuo Ishiguro"
+       ],
+       [
+        3,
+        "Haruki Murakami"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "change_the_id_of_a_friend_with_no_loans": {
+   "digest": "59044e1e9bd7fb80",
+   "outcomes": [
+    {
+     "number": 1
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        1,
+        "Paul Beatty"
+       ],
+       [
+        2,
+        "Kazuo Ishiguro"
+       ],
+       [
+        10,
+        "Haruki Murakami"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
   "count_rows": {
    "digest": "6f4a21da6d045eb7",
    "outcomes": [
@@ -593,6 +839,184 @@
     }
    ]
   },
+  "delete_a_book_nobody_borrowed": {
+   "digest": "2826af247e75b418",
+   "outcomes": [
+    {
+     "number": 1
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title"
+      ],
+      "rows": [
+       [
+        1,
+        "Lonesome Dove"
+       ],
+       [
+        3,
+        "My Struggle: Book 1"
+       ],
+       [
+        6,
+        "Kafka on the Shore"
+       ],
+       [
+        9,
+        "Catch-22"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "delete_a_book_whose_loan_was_returned": {
+   "digest": "19d0b2908a9bcfe5",
+   "outcomes": [
+    {
+     "refused": "foreign_key"
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title"
+      ],
+      "rows": [
+       [
+        1,
+        "Lonesome Dove"
+       ],
+       [
+        3,
+        "My Struggle: Book 1"
+       ],
+       [
+        6,
+        "Kafka on the Shore"
+       ],
+       [
+        9,
+        "Catch-22"
+       ],
+       [
+        12,
+        "The Unconsoled"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "delete_a_friend_with_loans": {
+   "digest": "a2ee907fcd233712",
+   "outcomes": [
+    {
+     "refused": "foreign_key"
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        1,
+        "Paul Beatty"
+       ],
+       [
+        2,
+        "Kazuo Ishiguro"
+       ],
+       [
+        3,
+        "Haruki Murakami"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "delete_a_friend_with_no_loans": {
+   "digest": "b200ad2d6d924079",
+   "outcomes": [
+    {
+     "number": 1
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        1,
+        "Paul Beatty"
+       ],
+       [
+        2,
+        "Kazuo Ishiguro"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "delete_every_friend": {
+   "digest": "58035e4b4e7ed436",
+   "outcomes": [
+    {
+     "refused": "foreign_key"
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        1,
+        "Paul Beatty"
+       ],
+       [
+        2,
+        "Kazuo Ishiguro"
+       ],
+       [
+        3,
+        "Haruki Murakami"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
   "delete_every_row": {
    "digest": "6c23399b5e9bc244",
    "outcomes": [
@@ -702,6 +1126,73 @@
        "text",
        "text",
        "int"
+      ]
+     }
+    }
+   ]
+  },
+  "delete_the_loans_then_the_friend": {
+   "digest": "ba1fd1aac67f08f9",
+   "outcomes": [
+    {
+     "number": 2
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "book_id",
+       "friend_id",
+       "lent_at",
+       "returned_at"
+      ],
+      "rows": [
+       [
+        1,
+        1,
+        2,
+        "2026-10-02",
+        "2026-10-20"
+       ],
+       [
+        3,
+        3,
+        2,
+        "2026-11-24",
+        null
+       ]
+      ],
+      "types": [
+       "int",
+       "int",
+       "int",
+       "date",
+       "date"
+      ]
+     }
+    },
+    {
+     "number": 1
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        2,
+        "Kazuo Ishiguro"
+       ],
+       [
+        3,
+        "Haruki Murakami"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
       ]
      }
     }
@@ -1006,6 +1497,181 @@
     }
    ]
   },
+  "insert_a_loan_for_a_book_that_is_not_there": {
+   "digest": "0eeee698f873afdc",
+   "outcomes": [
+    {
+     "refused": "foreign_key"
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "book_id",
+       "friend_id",
+       "lent_at",
+       "returned_at"
+      ],
+      "rows": [
+       [
+        1,
+        1,
+        2,
+        "2026-10-02",
+        "2026-10-20"
+       ],
+       [
+        2,
+        9,
+        1,
+        "2026-11-20",
+        null
+       ],
+       [
+        3,
+        3,
+        2,
+        "2026-11-24",
+        null
+       ],
+       [
+        4,
+        6,
+        1,
+        "2026-11-28",
+        null
+       ]
+      ],
+      "types": [
+       "int",
+       "int",
+       "int",
+       "date",
+       "date"
+      ]
+     }
+    }
+   ]
+  },
+  "insert_a_loan_for_a_friend_who_is_not_there": {
+   "digest": "7b82dc597694c7a2",
+   "outcomes": [
+    {
+     "refused": "foreign_key"
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "book_id",
+       "friend_id",
+       "lent_at",
+       "returned_at"
+      ],
+      "rows": [
+       [
+        1,
+        1,
+        2,
+        "2026-10-02",
+        "2026-10-20"
+       ],
+       [
+        2,
+        9,
+        1,
+        "2026-11-20",
+        null
+       ],
+       [
+        3,
+        3,
+        2,
+        "2026-11-24",
+        null
+       ],
+       [
+        4,
+        6,
+        1,
+        "2026-11-28",
+        null
+       ]
+      ],
+      "types": [
+       "int",
+       "int",
+       "int",
+       "date",
+       "date"
+      ]
+     }
+    }
+   ]
+  },
+  "insert_a_loan_with_its_book_and_friend": {
+   "digest": "cc6434992a0c3c53",
+   "outcomes": [
+    {
+     "number": 1
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "book_id",
+       "friend_id",
+       "lent_at",
+       "returned_at"
+      ],
+      "rows": [
+       [
+        1,
+        1,
+        2,
+        "2026-10-02",
+        "2026-10-20"
+       ],
+       [
+        2,
+        9,
+        1,
+        "2026-11-20",
+        null
+       ],
+       [
+        3,
+        3,
+        2,
+        "2026-11-24",
+        null
+       ],
+       [
+        4,
+        6,
+        1,
+        "2026-11-28",
+        null
+       ],
+       [
+        5,
+        12,
+        3,
+        "2026-12-01",
+        null
+       ]
+      ],
+      "types": [
+       "int",
+       "int",
+       "int",
+       "date",
+       "date"
+      ]
+     }
+    }
+   ]
+  },
   "insert_a_row": {
    "digest": "5b45e5fe0a61b7ee",
    "outcomes": [
@@ -1081,6 +1747,62 @@
        "text",
        "text",
        "int"
+      ]
+     }
+    }
+   ]
+  },
+  "insert_a_taken_id_for_a_book_that_is_not_there": {
+   "digest": "502725248758b8d4",
+   "outcomes": [
+    {
+     "refused": "duplicate_key"
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "book_id",
+       "friend_id",
+       "lent_at",
+       "returned_at"
+      ],
+      "rows": [
+       [
+        1,
+        1,
+        2,
+        "2026-10-02",
+        "2026-10-20"
+       ],
+       [
+        2,
+        9,
+        1,
+        "2026-11-20",
+        null
+       ],
+       [
+        3,
+        3,
+        2,
+        "2026-11-24",
+        null
+       ],
+       [
+        4,
+        6,
+        1,
+        "2026-11-28",
+        null
+       ]
+      ],
+      "types": [
+       "int",
+       "int",
+       "int",
+       "date",
+       "date"
       ]
      }
     }
@@ -1327,6 +2049,62 @@
        "text",
        "text",
        "int"
+      ]
+     }
+    }
+   ]
+  },
+  "insert_many_loans_one_with_no_book": {
+   "digest": "1c2cccb55b4e4376",
+   "outcomes": [
+    {
+     "refused": "foreign_key"
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "book_id",
+       "friend_id",
+       "lent_at",
+       "returned_at"
+      ],
+      "rows": [
+       [
+        1,
+        1,
+        2,
+        "2026-10-02",
+        "2026-10-20"
+       ],
+       [
+        2,
+        9,
+        1,
+        "2026-11-20",
+        null
+       ],
+       [
+        3,
+        3,
+        2,
+        "2026-11-24",
+        null
+       ],
+       [
+        4,
+        6,
+        1,
+        "2026-11-28",
+        null
+       ]
+      ],
+      "types": [
+       "int",
+       "int",
+       "int",
+       "date",
+       "date"
       ]
      }
     }
@@ -3438,6 +4216,230 @@
     }
    ]
   },
+  "update_a_loan_to_a_friend_who_is_not_there": {
+   "digest": "6cd30d68e163ca10",
+   "outcomes": [
+    {
+     "refused": "foreign_key"
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "book_id",
+       "friend_id",
+       "lent_at",
+       "returned_at"
+      ],
+      "rows": [
+       [
+        1,
+        1,
+        2,
+        "2026-10-02",
+        "2026-10-20"
+       ],
+       [
+        2,
+        9,
+        1,
+        "2026-11-20",
+        null
+       ],
+       [
+        3,
+        3,
+        2,
+        "2026-11-24",
+        null
+       ],
+       [
+        4,
+        6,
+        1,
+        "2026-11-28",
+        null
+       ]
+      ],
+      "types": [
+       "int",
+       "int",
+       "int",
+       "date",
+       "date"
+      ]
+     }
+    }
+   ]
+  },
+  "update_a_loan_to_another_friend": {
+   "digest": "de4608da30ba5331",
+   "outcomes": [
+    {
+     "number": 1
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "book_id",
+       "friend_id",
+       "lent_at",
+       "returned_at"
+      ],
+      "rows": [
+       [
+        1,
+        1,
+        2,
+        "2026-10-02",
+        "2026-10-20"
+       ],
+       [
+        2,
+        9,
+        3,
+        "2026-11-20",
+        null
+       ],
+       [
+        3,
+        3,
+        2,
+        "2026-11-24",
+        null
+       ],
+       [
+        4,
+        6,
+        1,
+        "2026-11-28",
+        null
+       ]
+      ],
+      "types": [
+       "int",
+       "int",
+       "int",
+       "date",
+       "date"
+      ]
+     }
+    }
+   ]
+  },
+  "update_every_loan_to_a_book_that_is_not_there": {
+   "digest": "04b52b8fc64a376c",
+   "outcomes": [
+    {
+     "refused": "foreign_key"
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "book_id",
+       "friend_id",
+       "lent_at",
+       "returned_at"
+      ],
+      "rows": [
+       [
+        1,
+        1,
+        2,
+        "2026-10-02",
+        "2026-10-20"
+       ],
+       [
+        2,
+        9,
+        1,
+        "2026-11-20",
+        null
+       ],
+       [
+        3,
+        3,
+        2,
+        "2026-11-24",
+        null
+       ],
+       [
+        4,
+        6,
+        1,
+        "2026-11-28",
+        null
+       ]
+      ],
+      "types": [
+       "int",
+       "int",
+       "int",
+       "date",
+       "date"
+      ]
+     }
+    }
+   ]
+  },
+  "update_every_loan_to_one_id_and_a_book_that_is_not_there": {
+   "digest": "b905ddb0d4c1236d",
+   "outcomes": [
+    {
+     "refused": "duplicate_key"
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "book_id",
+       "friend_id",
+       "lent_at",
+       "returned_at"
+      ],
+      "rows": [
+       [
+        1,
+        1,
+        2,
+        "2026-10-02",
+        "2026-10-20"
+       ],
+       [
+        2,
+        9,
+        1,
+        "2026-11-20",
+        null
+       ],
+       [
+        3,
+        3,
+        2,
+        "2026-11-24",
+        null
+       ],
+       [
+        4,
+        6,
+        1,
+        "2026-11-28",
+        null
+       ]
+      ],
+      "types": [
+       "int",
+       "int",
+       "int",
+       "date",
+       "date"
+      ]
+     }
+    }
+   ]
+  },
   "update_every_row": {
    "digest": "dc5db5064561c626",
    "outcomes": [
@@ -3858,6 +4860,62 @@
        "text",
        "text",
        "int"
+      ]
+     }
+    }
+   ]
+  },
+  "update_to_a_missing_friend_that_matches_no_loan": {
+   "digest": "728cf685d840fd74",
+   "outcomes": [
+    {
+     "number": 0
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "book_id",
+       "friend_id",
+       "lent_at",
+       "returned_at"
+      ],
+      "rows": [
+       [
+        1,
+        1,
+        2,
+        "2026-10-02",
+        "2026-10-20"
+       ],
+       [
+        2,
+        9,
+        1,
+        "2026-11-20",
+        null
+       ],
+       [
+        3,
+        3,
+        2,
+        "2026-11-24",
+        null
+       ],
+       [
+        4,
+        6,
+        1,
+        "2026-11-28",
+        null
+       ]
+      ],
+      "types": [
+       "int",
+       "int",
+       "int",
+       "date",
+       "date"
       ]
      }
     }
@@ -4513,6 +5571,40 @@
        "text",
        "text",
        "int"
+      ]
+     }
+    }
+   ]
+  },
+  "write_the_same_id_to_a_friend_with_loans": {
+   "digest": "be00e89d5b3b577e",
+   "outcomes": [
+    {
+     "number": 1
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        1,
+        "Paul Beatty"
+       ],
+       [
+        2,
+        "Kazuo Ishiguro"
+       ],
+       [
+        3,
+        "Haruki Murakami"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
       ]
      }
     }

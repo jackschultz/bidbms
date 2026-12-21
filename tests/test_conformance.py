@@ -8,6 +8,7 @@ than the 200 here, and BIDBMS_CONFORMANCE_SEED replays one.
 import contextlib
 import io
 import os
+import sqlite3
 import unittest
 from datetime import date
 from decimal import Decimal
@@ -32,10 +33,12 @@ from conformance.shapes import (
     Case,
     Column,
     Insert,
+    Join,
     Number,
     Read,
     Rows,
     Table,
+    check_foreign_keys,
     outcome_from_json,
     outcome_to_json,
 )
@@ -87,6 +90,34 @@ class TestShapes(unittest.TestCase):
         answer = Rows(("day", "d"), ("date", "decimal"), ((date(2026, 3, 1), None),))
         self.assertEqual(outcome_from_json(outcome_to_json(answer)), answer)
 
+    def test_a_foreign_key_points_at_a_primary_key_listed_before_it(self) -> None:
+        authors = Table(
+            "authors", (Column("id", "int"), Column("name", "text")), ("id",)
+        )
+
+        def books(parent: str, key: str, kind: str = "int") -> Table:
+            columns = (Column("id", "int"), Column("author_id", kind))
+            return Table("books", columns, ("id",), (), (("author_id", parent, key),))
+
+        check_foreign_keys((authors, books("authors", "id")))
+        wrong = {
+            "not listed before it": (books("authors", "id"), authors),
+            "primary key": (authors, books("authors", "name", "text")),
+            "differ in type": (authors, books("authors", "id", "text")),
+        }
+        for why, tables in wrong.items():
+            with self.assertRaisesRegex(ValueError, why):
+                check_foreign_keys(tables)
+
+    def test_a_left_join_needs_more_than_a_join(self) -> None:
+        inner = Read(
+            "books", joins=(Join("authors", ("books.author_id", "authors.id")),)
+        )
+        left = Read(
+            "books", joins=(Join("authors", ("books.author_id", "authors.id"), "left"),)
+        )
+        self.assertEqual(left.needs() - inner.needs(), {"join.left", "null"})
+
     def test_a_paged_read_must_order_by_the_primary_key(self) -> None:
         table = Table("t", (Column("id", "int"), Column("n", "int")), ("id",))
         with self.assertRaisesRegex(ValueError, "order by the primary key"):
@@ -127,9 +158,10 @@ class TestFixedCases(unittest.TestCase):
         self.assertEqual(
             (verdict.result, verdict.detail), ("not built", "type.decimal")
         )
-        for case in (c for c in CASES if c.area == "joins"):
+        ahead = ("joins", "foreign_keys")
+        for case in (c for c in CASES if c.area in ahead):
             self.assertEqual(self.verdicts["sqlite", case.name].result, "same")
-            built = "join" in self.bidbms.features()
+            built = case.needs() <= self.bidbms.features()
             want = "same" if built else "not built"
             self.assertEqual(self.verdicts["bidbms", case.name].result, want)
 
@@ -230,6 +262,14 @@ class ForgetsTheFilter(Sqlite):
         return super().do_delete(type(step)(step.table), tables)
 
 
+class IgnoresForeignKeys(Sqlite):
+    """SQLite as it comes: a foreign key is written down and never checked."""
+
+    @staticmethod
+    def _connect():
+        return sqlite3.connect(":memory:", isolation_level=None)
+
+
 class TestTheSuiteCatchesAWrongEngine(unittest.TestCase):
     """An engine that answers wrong has to fail, or the suite proves nothing."""
 
@@ -249,6 +289,20 @@ class TestTheSuiteCatchesAWrongEngine(unittest.TestCase):
                 engine.close()
             failed = [v.case for v in found if v.result == "fail"]
             self.assertTrue(failed, f"{kind.__name__} failed no case")
+
+    def test_a_wrong_engine_fails_in_the_area_it_is_wrong_about(self) -> None:
+        by_area = {c.name: c.area for c in CASES}
+        wrong = {
+            IgnoresForeignKeys: {"foreign_keys"},
+        }
+        for kind, areas in wrong.items():
+            engine = kind()
+            try:
+                found = fixed_round(CASES, [engine], "postgresql", None)
+            finally:
+                engine.close()
+            failed = {by_area[v.case] for v in found if v.result == "fail"}
+            self.assertEqual(failed, areas, kind.__name__)
 
     def test_a_failing_case_is_cut_down_to_the_steps_that_matter(self) -> None:
         table = Table("t", (Column("c0", "int"),), ("c0",))

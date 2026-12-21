@@ -91,6 +91,8 @@ class Table:
     columns: tuple[Column, ...]
     primary_key: tuple[str, ...]
     unique: tuple[tuple[str, ...], ...] = ()
+    # column, the table it points to, and that table's primary key column
+    foreign_keys: tuple[tuple[str, str, str], ...] = ()
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -116,6 +118,8 @@ class Table:
         }
         if self.unique:
             out["unique"] = [list(u) for u in self.unique]
+        if self.foreign_keys:
+            out["foreign_keys"] = {c: [t, k] for c, t, k in self.foreign_keys}
         return out
 
     @classmethod
@@ -132,10 +136,29 @@ class Table:
             columns,
             tuple(raw["primary_key"]),
             tuple(tuple(u) for u in raw.get("unique", ())),
+            tuple((c, t, k) for c, (t, k) in raw.get("foreign_keys", {}).items()),
         )
 
 
 Tables = Mapping[str, Table]
+
+
+def check_foreign_keys(tables: tuple[Table, ...]) -> None:
+    """A foreign key points at the primary key of a table listed before it.
+
+    Listed before, so that tables are made and loaded parents first.
+    """
+    seen: dict[str, Table] = {}
+    for table in tables:
+        for column, parent, key in table.foreign_keys:
+            where = f"{table.name}.{column}"
+            if parent not in seen:
+                raise ValueError(f"{where} points at {parent}, not listed before it")
+            if seen[parent].primary_key != (key,):
+                raise ValueError(f"{where} must point at {parent}'s primary key")
+            if table.type_of(column) != seen[parent].type_of(key):
+                raise ValueError(f"{where} and {parent}.{key} differ in type")
+        seen[table.name] = table
 
 
 def type_of(tables: Tables, table: str, column: str) -> str:
@@ -320,6 +343,36 @@ class Delete(Step):
         return cls(table, _filters_from(tables, table, raw.get("where", [])))
 
 
+JOIN_KINDS = ("inner", "left")
+
+
+@dataclass(frozen=True)
+class Join:
+    """One more table in a read, matched where two columns are equal.
+
+    A left join keeps a row with no match, with NULL in the joined table's
+    columns.
+    """
+
+    table: str
+    on: tuple[str, str]
+    kind: str = "inner"
+
+    def to_json(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"table": self.table, "on": list(self.on)}
+        if self.kind != "inner":
+            out["kind"] = self.kind
+        return out
+
+    @classmethod
+    def from_json(cls, raw: Mapping[str, Any]) -> Join:
+        kind = raw.get("kind", "inner")
+        if kind not in JOIN_KINDS:
+            raise ValueError(f"Unknown kind of join: {kind}")
+        left, right = raw["on"]
+        return cls(raw["table"], (left, right), kind)
+
+
 @dataclass(frozen=True)
 class Read(Step):
     """Rows of a table, or of tables joined, as the API's query reads them.
@@ -334,7 +387,7 @@ class Read(Step):
     order_by: tuple[Order, ...] = ()
     limit: int | None = None
     offset: int | None = None
-    joins: tuple[tuple[str, str, str], ...] = ()  # table, column, column
+    joins: tuple[Join, ...] = ()
 
     def needs(self) -> set[str]:
         needs = {"read"} | _filter_needs(self.where)
@@ -346,6 +399,9 @@ class Read(Step):
             needs.add("limit")
         if self.joins:
             needs.add("join")
+        if any(j.kind == "left" for j in self.joins):
+            # a row with no match answers with NULLs
+            needs.update(("join.left", "null"))
         return needs
 
     def columns(self, tables: Tables) -> tuple[str, ...]:
@@ -354,13 +410,13 @@ class Read(Step):
             return self.select
         if not self.joins:
             return tables[self.table].names
-        joined = (self.table, *(t for t, _, _ in self.joins))
+        joined = (self.table, *(j.table for j in self.joins))
         return tuple(f"{t}.{c}" for t in joined for c in tables[t].names)
 
     def unique_order(self, tables: Tables) -> bool:
         """Whether its order leaves no two rows tied, so the answer is one list."""
         ordered = {c if "." in c else f"{self.table}.{c}" for c, _, _ in self.order_by}
-        joined = (self.table, *(t for t, _, _ in self.joins))
+        joined = (self.table, *(j.table for j in self.joins))
         return all(f"{t}.{c}" in ordered for t in joined for c in tables[t].primary_key)
 
     def check(self, tables: Tables) -> None:
@@ -374,7 +430,7 @@ class Read(Step):
     def body(self, tables: Tables) -> dict[str, Any]:
         out: dict[str, Any] = {"table": self.table}
         if self.joins:
-            out["joins"] = [{"table": t, "on": [a, b]} for t, a, b in self.joins]
+            out["joins"] = [j.to_json() for j in self.joins]
         if self.select != ("*",):
             out["select"] = list(self.select)
         if self.where:
@@ -401,7 +457,7 @@ class Read(Step):
             order,
             raw.get("limit"),
             raw.get("offset"),
-            tuple((j["table"], j["on"][0], j["on"][1]) for j in raw.get("joins", ())),
+            tuple(Join.from_json(j) for j in raw.get("joins", ())),
         )
         step.check(tables)
         return step
@@ -453,6 +509,8 @@ class Case:
             needs.update(f"type.{c.type}" for c in table.columns)
             if any(c.nullable for c in table.columns):
                 needs.add("null")
+            if table.foreign_keys:
+                needs.add("foreign_key")
         if any(v is None for rows in self.rows.values() for r in rows for v in r):
             needs.add("null")
         for step in self.steps:
@@ -483,6 +541,10 @@ class Case:
     def from_json(cls, raw: Mapping[str, Any], area: str = "") -> Case:
         tables = tuple(Table.from_json(t) for t in raw["tables"])
         by_name = {t.name: t for t in tables}
+        try:
+            check_foreign_keys(tables)
+        except ValueError as exc:
+            raise ValueError(f"Case {raw['name']}: {exc}") from exc
         rows = {}
         for name, table_rows in raw.get("rows", {}).items():
             columns = by_name[name].columns
@@ -529,7 +591,7 @@ class Number:
 
 @dataclass(frozen=True)
 class Refused:
-    """The engine said no, and why: duplicate_key, null_not_allowed, and so on."""
+    """The engine said no, and why: duplicate_key, foreign_key, and so on."""
 
     why: str
 

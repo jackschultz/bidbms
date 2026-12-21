@@ -64,7 +64,9 @@ STRUCTURE_COLUMNS: dict[str, ColumnDef] = {
 # or the type's canonical CSV value for all other types.
 NEXTVAL = re.compile(r"nextval\(([a-z][a-z0-9_]*)\)")
 # One row per column of each key: a table's primary key is constraint 1,
-# kind "primary", and each unique rule after it is kind "unique".
+# kind "primary", each unique rule after it is kind "unique", and each
+# foreign key after those is kind "foreign". Only a foreign key fills
+# ref_table and ref_column, the primary key it points at.
 KEYS = "_keys"
 KEYS_COLUMNS: dict[str, ColumnDef] = {
     "table": ColumnDef(TYPES["text"]),
@@ -72,6 +74,8 @@ KEYS_COLUMNS: dict[str, ColumnDef] = {
     "kind": ColumnDef(TYPES["text"]),
     "position": ColumnDef(TYPES["int"]),
     "column": ColumnDef(TYPES["text"]),
+    "ref_table": ColumnDef(TYPES["text"], nullable=True),
+    "ref_column": ColumnDef(TYPES["text"], nullable=True),
 }
 SEQUENCES = "_sequences"
 SEQUENCE_COLUMNS: dict[str, ColumnDef] = {
@@ -82,7 +86,8 @@ SEQUENCE_COLUMNS: dict[str, ColumnDef] = {
 
 
 class IntegrityError(ValueError):
-    """Raised when a write violates a primary key, unique, or NOT NULL constraint."""
+    """Raised when a write violates a primary key, unique, NOT NULL, or
+    foreign key constraint."""
 
 
 class _NoDefault:
@@ -103,10 +108,21 @@ class Column:
 
 
 @dataclass(frozen=True)
+class _ForeignKey:
+    """A column whose value, unless NULL, is the primary key of a row in
+    ref_table."""
+
+    column: str
+    ref_table: str
+    ref_column: str
+
+
+@dataclass(frozen=True)
 class _TableSchema:
     columns: dict[str, ColumnDef]
     primary_key: tuple[str, ...]
     unique: tuple[tuple[str, ...], ...] = ()
+    foreign_keys: tuple[_ForeignKey, ...] = ()
 
 
 SYSTEM_TABLES: dict[str, _TableSchema] = {
@@ -169,6 +185,56 @@ def _normalize_unique(
             "e.g. unique=['email'] or unique=[('title', 'author', 'copy')]"
         )
     return tuple(_normalize_key("unique", item, columns) for item in unique)
+
+
+def _resolve_foreign_keys(
+    foreign_keys: dict[str, tuple[str, str]] | None,
+    columns: dict[str, ColumnDef],
+    schemas: dict[str, _TableSchema],
+) -> tuple[_ForeignKey, ...]:
+    """Check each foreign key against the tables that exist.
+
+    It points at the primary key of a table made before this one, and the
+    two columns share a type, so a value in one can be a value in the other.
+    """
+    if foreign_keys is None:
+        return ()
+    if not isinstance(foreign_keys, dict):
+        raise TypeError(
+            "foreign_keys must map a column to the (table, column) it "
+            "points at, e.g. foreign_keys={'book_id': ('books', 'id')}"
+        )
+    resolved: list[_ForeignKey] = []
+    for col, target in foreign_keys.items():
+        if col not in columns:
+            raise ValueError(f"Unknown column in foreign_keys: {col}")
+        if not (
+            isinstance(target, tuple)
+            and len(target) == 2
+            and all(isinstance(part, str) for part in target)
+        ):
+            raise TypeError(
+                f"foreign_keys[{col!r}] must be a (table, column) tuple, "
+                "e.g. ('books', 'id')"
+            )
+        ref_table, ref_column = target
+        if ref_table not in schemas or ref_table in SYSTEM_TABLES:
+            raise ValueError(f"Unknown table in foreign_keys: {ref_table}")
+        parent = schemas[ref_table]
+        if parent.primary_key != (ref_column,):
+            raise ValueError(
+                f"A foreign key must point at a primary key: "
+                f"{ref_column} is not the primary key of {ref_table}"
+            )
+        mine = columns[col].col_type.name
+        theirs = parent.columns[ref_column].col_type.name
+        if mine != theirs:
+            raise ValueError(
+                f"Foreign key types differ: {col} is {mine} and "
+                f"{ref_table}.{ref_column} is {theirs}"
+            )
+        resolved.append(_ForeignKey(col, ref_table, ref_column))
+    return tuple(resolved)
 
 
 def _resolve_columns(
@@ -460,11 +526,16 @@ class Query:
             parts.append(f"OFFSET {offset_val}")
         return " ".join(parts), params
 
-    def _resolve(self) -> _TableSchema:
+    def _resolve_catalog(self) -> tuple[dict[str, _TableSchema], _TableSchema]:
+        """Every table's schema, and this query's. A write needs the others
+        to check its foreign keys."""
         schemas = self._db._load_schemas()
         if self._table not in schemas:
             raise ValueError(f"Unknown table: {self._table}")
-        return schemas[self._table]
+        return schemas, schemas[self._table]
+
+    def _resolve(self) -> _TableSchema:
+        return self._resolve_catalog()[1]
 
     def _require_select(self, method: str) -> tuple[str, ...]:
         """Check the select's shape, which needs no disk read."""
@@ -581,9 +652,9 @@ class Query:
         self._require_no_read_clauses("insert")
         if self._filters:
             raise ValueError("insert() cannot be used with .where(...)")
-        schema = self._resolve()
+        schemas, schema = self._resolve_catalog()
         row = self._db._prepare_row(schema, values)
-        [row] = self._db._check_and_fill(self._table_path(), schema, [row])
+        [row] = self._db._check_and_fill(schemas, self._table, [row])
         with open(
             self._table_path(), "a", newline="", encoding="utf-8"
         ) as f:
@@ -599,7 +670,7 @@ class Query:
             )
         if isinstance(rows, (str, bytes, dict)):
             raise TypeError("rows must be an iterable of row dicts")
-        schema = self._resolve()
+        schemas, schema = self._resolve_catalog()
         prepared: list[Row] = []
         for raw in rows:
             if not isinstance(raw, dict):
@@ -607,9 +678,7 @@ class Query:
             prepared.append(self._db._prepare_row(schema, raw))
         if not prepared:
             return 0
-        prepared = self._db._check_and_fill(
-            self._table_path(), schema, prepared
-        )
+        prepared = self._db._check_and_fill(schemas, self._table, prepared)
         with open(
             self._table_path(), "a", newline="", encoding="utf-8"
         ) as f:
@@ -679,14 +748,13 @@ class Query:
             )
         if not values:
             raise ValueError("update() requires at least one column value")
-        schema = self._resolve()
+        schemas, schema = self._resolve_catalog()
         filters = self._validate_filters(schema.columns)
         checks = prepare_checks(schema.columns, filters)
         normalized, key_checks = self._validate_update_values(schema, values)
-        return self._db._rewrite(
+        return self._db._update_or_delete(
+            schemas,
             self._table,
-            self._table_path(),
-            schema.columns,
             lambda row: row_matches(row, checks),
             normalized,
             key_checks,
@@ -704,12 +772,11 @@ class Query:
             raise ValueError(
                 "update_all() requires at least one column value"
             )
-        schema = self._resolve()
+        schemas, schema = self._resolve_catalog()
         normalized, key_checks = self._validate_update_values(schema, values)
-        return self._db._rewrite(
+        return self._db._update_or_delete(
+            schemas,
             self._table,
-            self._table_path(),
-            schema.columns,
             lambda _row: True,
             normalized,
             key_checks,
@@ -723,15 +790,11 @@ class Query:
                 "delete() requires at least one .where(...); "
                 "use .delete_all() to delete every row"
             )
-        schema = self._resolve()
+        schemas, schema = self._resolve_catalog()
         filters = self._validate_filters(schema.columns)
         checks = prepare_checks(schema.columns, filters)
-        return self._db._rewrite(
-            self._table,
-            self._table_path(),
-            schema.columns,
-            lambda row: row_matches(row, checks),
-            None,
+        return self._db._update_or_delete(
+            schemas, self._table, lambda row: row_matches(row, checks)
         )
 
     def delete_all(self) -> int:
@@ -742,13 +805,9 @@ class Query:
                 "delete_all() cannot be used with .where(...); "
                 "use .delete() instead"
             )
-        schema = self._resolve()
-        return self._db._rewrite(
-            self._table,
-            self._table_path(),
-            schema.columns,
-            lambda _row: True,
-            None,
+        schemas, _schema = self._resolve_catalog()
+        return self._db._update_or_delete(
+            schemas, self._table, lambda _row: True
         )
 
 
@@ -795,17 +854,28 @@ class BIDBMS:
         for table, cols in columns.items():
             primary_key: tuple[str, ...] = ()
             unique: list[tuple[str, ...]] = []
+            foreign_keys: list[_ForeignKey] = []
             for _, key_rows in sorted(constraints[table].items()):
                 key_rows.sort(key=lambda r: int(r["position"]))  # type: ignore[arg-type]
                 key = tuple(str(r["column"]) for r in key_rows)
-                if key_rows[0]["kind"] == "primary":
+                first = key_rows[0]
+                if first["kind"] == "primary":
                     primary_key = key
-                else:
+                elif first["kind"] == "unique":
                     unique.append(key)
+                else:
+                    foreign_keys.append(
+                        _ForeignKey(
+                            key[0],
+                            str(first["ref_table"]),
+                            str(first["ref_column"]),
+                        )
+                    )
             schemas[table] = _TableSchema(
                 columns=cols,
                 primary_key=primary_key,
                 unique=tuple(unique),
+                foreign_keys=tuple(foreign_keys),
             )
         return schemas
 
@@ -850,12 +920,13 @@ class BIDBMS:
 
     def _check_and_fill(
         self,
-        path: Path,
-        schema: _TableSchema,
+        schemas: dict[str, _TableSchema],
+        table: str,
         rows: list[Row],
     ) -> list[Row]:
         """Check the new rows' keys and fill sequence defaults, reading the
-        table once, then return the rows in column order.
+        table once, then check their foreign keys and return the rows in
+        column order.
 
         A sequence default hands out the next free number at or after its
         sequence's next candidate. The read that checks keys also collects
@@ -864,6 +935,8 @@ class BIDBMS:
         and the sequence is written before rows are appended, so a crash in
         between leaves a gap, never a repeated number.
         """
+        schema = schemas[table]
+        path = self.data_dir / f"{table}.csv"
         checks: list[tuple[str, tuple[str, ...]]] = [
             ("primary key", schema.primary_key),
             *(("unique key", cols) for cols in schema.unique),
@@ -952,9 +1025,114 @@ class BIDBMS:
                 last_assigned[seq] = value
                 counters[seq] = value + 1
             filled.append({col: row[col] for col in schema.columns})
+        self._check_referenced(schemas, table, filled)
         for seq, last_value in last_assigned.items():
             self._write_sequence(seq, last_value, True)
         return filled
+
+    def _check_referenced(
+        self,
+        schemas: dict[str, _TableSchema],
+        table: str,
+        rows: list[Row],
+    ) -> None:
+        """Refuse a foreign key value that is no row's primary key in the
+        referenced table, reading that table once.
+
+        The rows are new rows, or the one set of values an update writes.
+        A NULL foreign key points at no row, so it is not checked.
+        """
+        for fk in schemas[table].foreign_keys:
+            wanted = {
+                row[fk.column] for row in rows if row.get(fk.column) is not None
+            }
+            if not wanted:
+                continue
+            ref_schema = schemas[fk.ref_table]
+            for existing in self._scan(
+                self.data_dir / f"{fk.ref_table}.csv", ref_schema.columns
+            ):
+                wanted.discard(existing[fk.ref_column])
+                if not wanted:
+                    break
+            for row in rows:
+                if row.get(fk.column) in wanted:
+                    raise IntegrityError(
+                        f"Foreign key constraint failed: {table}.{fk.column}="
+                        f"{row[fk.column]!r} has no row in {fk.ref_table}"
+                    )
+
+    def _check_referencing(
+        self,
+        schemas: dict[str, _TableSchema],
+        table: str,
+        released: set[CellValue | None],
+    ) -> None:
+        """Refuse to delete a row, or change its primary key, while a
+        foreign key in a referencing table holds that key.
+
+        released holds the primary keys the write takes away.
+        """
+        if not released:
+            return
+        for ref_table, schema in schemas.items():
+            for fk in schema.foreign_keys:
+                if fk.ref_table != table:
+                    continue
+                for row in self._scan(
+                    self.data_dir / f"{ref_table}.csv", schema.columns
+                ):
+                    if row[fk.column] in released:
+                        raise IntegrityError(
+                            f"Foreign key constraint failed: {ref_table}."
+                            f"{fk.column}={row[fk.column]!r} still points at "
+                            f"a row in {table}"
+                        )
+
+    def _update_or_delete(
+        self,
+        schemas: dict[str, _TableSchema],
+        table: str,
+        matches: Callable[[Row], bool],
+        updates: dict[str, CellValue | None] | None = None,
+        key_checks: tuple[tuple[str, tuple[str, ...]], ...] = (),
+    ) -> int:
+        """Rewrite a table with its matching rows updated, or deleted when
+        updates is None, and refuse a change that breaks a foreign key.
+
+        Both foreign key checks run after the new file is written and before
+        it replaces the table, so a refused write changes nothing and a
+        repeated key is reported before a broken foreign key.
+        """
+        schema = schemas[table]
+        referenced = any(
+            fk.ref_table == table
+            for other in schemas.values()
+            for fk in other.foreign_keys
+        )
+        released: set[CellValue | None] = set()
+
+        def on_change(old: Row, new: Row | None) -> None:
+            # a foreign key only ever points at a single-column primary key
+            [key] = schema.primary_key
+            if new is None or new[key] != old[key]:
+                released.add(old[key])
+
+        def before_replace(count: int) -> None:
+            if count and updates:
+                self._check_referenced(schemas, table, [updates])
+            self._check_referencing(schemas, table, released)
+
+        return self._rewrite(
+            table,
+            self.data_dir / f"{table}.csv",
+            schema.columns,
+            matches,
+            updates,
+            key_checks,
+            on_change if referenced else None,
+            before_replace,
+        )
 
     def _read_sequence(self, name: str) -> tuple[int, bool]:
         for row in self._scan(
@@ -1001,7 +1179,16 @@ class BIDBMS:
         matches: Callable[[Row], bool],
         updates: dict[str, CellValue | None] | None = None,
         key_checks: tuple[tuple[str, tuple[str, ...]], ...] = (),
+        on_change: Callable[[Row, Row | None], None] | None = None,
+        before_replace: Callable[[int], None] | None = None,
     ) -> int:
+        """Write the table to a new file and put it in the table's place.
+
+        on_change is called with each matching row and the row that replaces
+        it, None for a delete. before_replace is called with how many rows
+        matched once the new file is whole; if it raises, the table is left
+        as it was.
+        """
         tmp_path: Path | None = None
         count = 0
         seen: list[set[tuple[CellValue | None, ...]]] = [
@@ -1022,9 +1209,12 @@ class BIDBMS:
                 for row in self._scan(path, columns):
                     if matches(row):
                         count += 1
-                        if updates is None:
+                        changed = None if updates is None else {**row, **updates}
+                        if on_change is not None:
+                            on_change(row, changed)
+                        if changed is None:
                             continue
-                        row = {**row, **updates}
+                        row = changed
                     for idx, (label, cols) in enumerate(key_checks):
                         key = _key_values(row, cols)
                         if label == "unique key" and any(
@@ -1039,6 +1229,8 @@ class BIDBMS:
                         seen[idx].add(key)
                     write_csv_row(out, _encode_row(columns, row))
                 out.flush()
+            if before_replace is not None:
+                before_replace(count)
             shutil.copymode(path, tmp_path)
             os.replace(tmp_path, path)
         except BaseException:
@@ -1090,6 +1282,7 @@ class BIDBMS:
         *,
         primary_key: str | tuple[str, ...],
         unique: list[str | tuple[str, ...]] | None = None,
+        foreign_keys: dict[str, tuple[str, str]] | None = None,
     ) -> None:
         _validate_name("table", table)
         if not columns:
@@ -1112,8 +1305,10 @@ class BIDBMS:
             )
 
         self._ensure_catalog()
-        if table in self._load_schemas():
+        schemas = self._load_schemas()
+        if table in schemas:
             raise ValueError(f"Table already exists: {table}")
+        fks = _resolve_foreign_keys(foreign_keys, resolved, schemas)
         known = {
             row["name"]
             for row in self._scan(
@@ -1146,17 +1341,26 @@ class BIDBMS:
                     for col, col_def in resolved.items()
                 ),
             )
-        table_keys = [
-            ("primary", pk_cols),
-            *(("unique", cols) for cols in unique_cols),
+        table_keys: list[tuple[str, tuple[str, ...], _ForeignKey | None]] = [
+            ("primary", pk_cols, None),
+            *(("unique", cols, None) for cols in unique_cols),
+            *(("foreign", (fk.column,), fk) for fk in fks),
         ]
         keys = self.data_dir / f"{KEYS}.csv"
         with open(keys, "a", newline="", encoding="utf-8") as f:
             write_csv_rows(
                 f,
                 (
-                    [table, str(number), kind, str(position), col]
-                    for number, (kind, key) in enumerate(table_keys, start=1)
+                    [
+                        table,
+                        str(number),
+                        kind,
+                        str(position),
+                        col,
+                        fk.ref_table if fk else None,
+                        fk.ref_column if fk else None,
+                    ]
+                    for number, (kind, key, fk) in enumerate(table_keys, start=1)
                     for position, col in enumerate(key, start=1)
                 ),
             )

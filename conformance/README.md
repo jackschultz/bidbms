@@ -58,13 +58,18 @@ leaves the order of tied rows open. The rules are in `same.py`:
 - A value is the same when its type and its value are. `True` is not `1`, and
   the decimal `1.10` is the decimal `1.1`.
 - A refusal is compared too: a taken key must be refused by both, as a taken
-  key.
+  key. A write that would break a foreign key must be refused as a broken
+  foreign key (`foreign_key`), and bidbms says so with an `IntegrityError`
+  whose text holds "foreign key".
 - After every write, the whole table is read from each engine and compared.
 
 The SQL the suite writes leaves nothing to a system's defaults. In PostgreSQL
 text takes the `pg_c_utf8` collation, which sorts by character code as bidbms
 does and follows Unicode for upper and lower case. NULLs are placed, the time
-zone is UTC, and `LIKE` has no escape character.
+zone is UTC, and `LIKE` has no escape character. A foreign key is written
+with `ON DELETE RESTRICT ON UPDATE RESTRICT`, so a delete or a key change is
+refused while a row still points at it, and SQLite is told to check foreign
+keys, which it does not do on its own.
 
 ## Where the cases come from
 
@@ -79,6 +84,25 @@ zone is UTC, and `LIKE` has no escape character.
 
 bidbms also prints SQL for a query (`Query.sql()`). The suite runs that SQL
 on SQLite and PostgreSQL and expects the rows bidbms itself answered with.
+
+A table in a case can hold foreign keys, and tables are listed parents first:
+
+```json
+{"name": "loans", "primary_key": ["id"],
+ "columns": [{"name": "id", "type": "int"}, {"name": "book_id", "type": "int"}],
+ "foreign_keys": {"book_id": ["books", "id"]}}
+```
+
+A read can join tables, and a join is an inner join unless it says `left`:
+
+```json
+{"read": {"table": "friends",
+          "joins": [{"table": "loans", "on": ["friends.id", "loans.friend_id"], "kind": "left"}],
+          "where": [["loans.id", "is", null]]}}
+```
+
+`joins.json` is ahead of bidbms: it runs on SQLite and PostgreSQL today, and
+bidbms answers "not built" until it has `join`.
 
 ## How it's put together
 
@@ -108,3 +132,5 @@ To add:
 ## Not here yet
 
 MySQL, real data sets, and timing, which [bench/](../bench/README.md) does.
+Random cases have one table, so they make no foreign keys and no joins, and
+the SQL bidbms prints for a join is not run yet.

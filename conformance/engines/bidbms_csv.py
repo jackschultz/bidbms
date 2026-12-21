@@ -46,6 +46,7 @@ STEP_METHODS = {
     "order_by": "order_by",
     "limit": "limit",
     "join": "join",
+    "join.left": "left_join",
 }
 OPERATOR_FEATURES = {
     "=": "where",
@@ -97,6 +98,8 @@ class Bidbms(Engine):
             have.add("null")
         if "nulls" in inspect.signature(query.order_by).parameters:
             have.add("order_by.nulls")
+        if "foreign_keys" in inspect.signature(bidbms.BIDBMS.create_table).parameters:
+            have.add("foreign_key")
         have.update(f"type.{name}" for name in getattr(bidbms, "TYPES", ()))
         return frozenset(have)
 
@@ -111,11 +114,15 @@ class Bidbms(Engine):
                 else c.type
                 for c in table.columns
             }
+            more: dict[str, Any] = {}
+            if table.foreign_keys:
+                more["foreign_keys"] = {c: (t, k) for c, t, k in table.foreign_keys}
             self.db.create_table(
                 table.name,
                 columns,
                 primary_key=table.primary_key,
                 unique=list(table.unique) or None,
+                **more,
             )
 
     def load(self, table: Table, rows: Sequence[Sequence[Value]]) -> None:
@@ -133,6 +140,8 @@ class Bidbms(Engine):
             text = str(exc)
             if text.startswith("Duplicate"):
                 return "duplicate_key"
+            if "foreign key" in text.lower():
+                return "foreign_key"
             return "null_not_allowed" if "NULL" in text else "integrity"
         if isinstance(exc, TypeError):
             return "wrong_type"
@@ -148,8 +157,9 @@ class Bidbms(Engine):
 
     def _read(self, step: Read) -> Any:
         query = self.db.table(step.table)
-        for table, a, b in step.joins:
-            query = query.join(table, on=(a, b))
+        for join in step.joins:
+            add = query.left_join if join.kind == "left" else query.join
+            query = add(join.table, on=join.on)
         for column, op, value in step.where:
             query = query.where(
                 column, op, list(value) if op in SET_OPERATORS else value

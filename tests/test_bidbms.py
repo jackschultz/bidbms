@@ -86,8 +86,8 @@ class TestBIDBMS(unittest.TestCase):
         )
         self.assertEqual(
             (self.data_dir / "_keys.csv").read_text(),
-            "table,constraint,kind,position,column\n"
-            "items,1,primary,1,sku\n",
+            "table,constraint,kind,position,column,ref_table,ref_column\n"
+            "items,1,primary,1,sku,,\n",
         )
         self.assertEqual(
             (self.data_dir / "_sequences.csv").read_text(),
@@ -314,9 +314,9 @@ class TestBIDBMS(unittest.TestCase):
         self.assertEqual(
             seat_rows,
             [
-                "seats,1,primary,1,show",
-                "seats,1,primary,2,row",
-                "seats,1,primary,3,seat",
+                "seats,1,primary,1,show,,",
+                "seats,1,primary,2,row,,",
+                "seats,1,primary,3,seat,,",
             ],
         )
         # Rows in a CSV have no order that means anything; position does.
@@ -2620,6 +2620,270 @@ class TestDataTypes(unittest.TestCase):
             self.db.table("_structure").copy_from_csv(empty_csv)
         with self.assertRaises(TypeError):
             loans.copy_from_csv(123)  # type: ignore[arg-type]
+
+
+class TestForeignKeys(unittest.TestCase):
+    """loans.book_id and loans.friend_id each point at another table's id."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.data_dir = Path(self._tmp.name) / "db"
+        self.db = BIDBMS(self.data_dir)
+        self.db.create_table(
+            "friends", {"id": "int", "name": "text"}, primary_key="id"
+        )
+        self.db.create_table(
+            "books", {"id": "int", "title": "text"}, primary_key="id"
+        )
+        self.db.create_table(
+            "loans",
+            {
+                "id": "int",
+                "book_id": "int",
+                "friend_id": Column("int", nullable=True),
+            },
+            primary_key="id",
+            foreign_keys={
+                "book_id": ("books", "id"),
+                "friend_id": ("friends", "id"),
+            },
+        )
+        self.friends = self.db.table("friends")
+        self.books = self.db.table("books")
+        self.loans = self.db.table("loans")
+        self.friends.insert_many(
+            [
+                {"id": 1, "name": "Paul Beatty"},
+                {"id": 2, "name": "Kazuo Ishiguro"},
+                {"id": 3, "name": "Haruki Murakami"},
+            ]
+        )
+        self.books.insert_many(
+            [
+                {"id": 1, "title": "Lonesome Dove"},
+                {"id": 9, "title": "Catch-22"},
+                {"id": 12, "title": "The Unconsoled"},
+            ]
+        )
+        self.loans.insert_many(
+            [
+                {"id": 1, "book_id": 1, "friend_id": 2},
+                {"id": 2, "book_id": 9, "friend_id": 1},
+            ]
+        )
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def rows(self, table: str) -> list[dict]:
+        return self.db.table(table).select("*").order_by("id").all()
+
+    def assert_refused(self, text: str, write, table: str) -> None:
+        """The write raises a foreign key error and leaves the table as it was."""
+        before = (self.data_dir / f"{table}.csv").read_text()
+        with self.assertRaisesRegex(IntegrityError, text):
+            write()
+        self.assertEqual((self.data_dir / f"{table}.csv").read_text(), before)
+
+    def test_a_foreign_key_is_a_row_in_the_keys_catalog(self) -> None:
+        loans = [
+            line
+            for line in (self.data_dir / "_keys.csv").read_text().splitlines()
+            if line.startswith("loans,")
+        ]
+        self.assertEqual(
+            loans,
+            [
+                "loans,1,primary,1,id,,",
+                "loans,2,foreign,1,book_id,books,id",
+                "loans,3,foreign,1,friend_id,friends,id",
+            ],
+        )
+
+    def test_a_foreign_key_follows_the_unique_keys_in_the_catalog(self) -> None:
+        self.db.create_table(
+            "notes",
+            {"id": "int", "book_id": "int", "page": "int"},
+            primary_key="id",
+            unique=[("book_id", "page")],
+            foreign_keys={"book_id": ("books", "id")},
+        )
+        notes = [
+            line
+            for line in (self.data_dir / "_keys.csv").read_text().splitlines()
+            if line.startswith("notes,")
+        ]
+        self.assertEqual(
+            notes,
+            [
+                "notes,1,primary,1,id,,",
+                "notes,2,unique,1,book_id,,",
+                "notes,2,unique,2,page,,",
+                "notes,3,foreign,1,book_id,books,id",
+            ],
+        )
+
+    def test_foreign_keys_are_read_back_from_disk(self) -> None:
+        again = BIDBMS(self.data_dir)
+        with self.assertRaisesRegex(IntegrityError, "Foreign key"):
+            again.table("loans").insert(id=3, book_id=99, friend_id=1)
+        with self.assertRaisesRegex(IntegrityError, "Foreign key"):
+            again.table("friends").where("id", "=", 1).delete()
+
+    def test_insert_needs_a_row_for_each_foreign_key(self) -> None:
+        row = self.loans.insert(id=3, book_id=12, friend_id=3)
+        self.assertEqual(row, {"id": 3, "book_id": 12, "friend_id": 3})
+        self.assert_refused(
+            r"loans\.book_id=99 has no row in books",
+            lambda: self.loans.insert(id=4, book_id=99, friend_id=1),
+            "loans",
+        )
+        self.assert_refused(
+            r"loans\.friend_id=99 has no row in friends",
+            lambda: self.loans.insert(id=4, book_id=12, friend_id=99),
+            "loans",
+        )
+
+    def test_a_null_foreign_key_is_not_checked(self) -> None:
+        self.loans.insert(id=3, book_id=12, friend_id=None)
+        self.assertIsNone(self.rows("loans")[-1]["friend_id"])
+        one = self.loans.where("id", "=", 1)
+        self.assertEqual(one.update(friend_id=None), 1)
+
+    def test_insert_many_with_one_missing_row_inserts_nothing(self) -> None:
+        self.assert_refused(
+            r"loans\.book_id=99 has no row in books",
+            lambda: self.loans.insert_many(
+                [
+                    {"id": 3, "book_id": 12, "friend_id": 3},
+                    {"id": 4, "book_id": 99, "friend_id": 3},
+                ]
+            ),
+            "loans",
+        )
+
+    def test_a_refused_insert_does_not_advance_its_sequence(self) -> None:
+        self.db.create_sequence("notes_id_seq")
+        self.db.create_table(
+            "notes",
+            {
+                "id": Column("int", default=self.db.sequence("notes_id_seq")),
+                "book_id": "int",
+                "page": "int",
+            },
+            primary_key="id",
+            unique=[("book_id", "page")],
+            foreign_keys={"book_id": ("books", "id")},
+        )
+        notes = self.db.table("notes")
+        with self.assertRaisesRegex(IntegrityError, "Foreign key"):
+            notes.insert(book_id=99, page=1)
+        self.assertEqual(notes.insert(book_id=9, page=1)["id"], 1)
+
+    def test_a_repeated_key_is_reported_before_a_broken_foreign_key(self) -> None:
+        # PostgreSQL checks a unique index as it writes each row and a
+        # foreign key once the statement's rows are all written.
+        with self.assertRaisesRegex(IntegrityError, "Duplicate primary key"):
+            self.loans.insert(id=1, book_id=99, friend_id=1)
+        with self.assertRaisesRegex(IntegrityError, "Duplicate primary key"):
+            self.loans.update_all(id=7, book_id=99)
+
+    def test_update_needs_a_row_for_the_new_foreign_key(self) -> None:
+        self.assertEqual(self.loans.where("id", "=", 1).update(friend_id=3), 1)
+        self.assert_refused(
+            r"loans\.friend_id=99 has no row in friends",
+            lambda: self.loans.where("id", "=", 1).update(friend_id=99),
+            "loans",
+        )
+        self.assert_refused(
+            r"loans\.book_id=99 has no row in books",
+            lambda: self.loans.update_all(book_id=99),
+            "loans",
+        )
+
+    def test_an_update_that_matches_no_row_checks_nothing(self) -> None:
+        self.assertEqual(self.loans.where("id", "=", 50).update(friend_id=99), 0)
+
+    def test_delete_is_refused_while_a_foreign_key_points_at_the_row(self) -> None:
+        self.assert_refused(
+            r"loans\.friend_id=1 still points at a row in friends",
+            lambda: self.friends.where("id", "=", 1).delete(),
+            "friends",
+        )
+        self.assert_refused(
+            r"loans\.book_id=1 still points at a row in books",
+            lambda: self.books.delete_all(),
+            "books",
+        )
+        self.assertEqual(self.friends.where("id", "=", 3).delete(), 1)
+        self.assertEqual(self.books.where("id", "=", 12).delete(), 1)
+
+    def test_delete_the_rows_that_point_at_it_then_the_row(self) -> None:
+        self.assertEqual(self.loans.where("friend_id", "=", 1).delete(), 1)
+        self.assertEqual(self.friends.where("id", "=", 1).delete(), 1)
+        self.assertEqual([r["id"] for r in self.rows("friends")], [2, 3])
+
+    def test_a_primary_key_cannot_change_while_a_foreign_key_points_at_it(
+        self,
+    ) -> None:
+        self.assert_refused(
+            r"loans\.friend_id=2 still points at a row in friends",
+            lambda: self.friends.where("id", "=", 2).update(id=20),
+            "friends",
+        )
+        self.assertEqual(self.friends.where("id", "=", 3).update(id=30), 1)
+        # the key is written and not changed, so no row loses what points at it
+        self.assertEqual(self.friends.where("id", "=", 2).update(id=2), 1)
+        self.assertEqual(
+            self.friends.where("id", "=", 2).update(name="K. Ishiguro"), 1
+        )
+
+    def test_create_table_refuses_a_foreign_key_it_cannot_check(self) -> None:
+        columns = {"id": "int", "book_id": "int", "title": "text"}
+        not_a_pair = r"must be a \(table, column\) tuple"
+        wrong: list[tuple[type[Exception], str, object]] = [
+            (ValueError, "Unknown column in foreign_keys: nope",
+             {"nope": ("books", "id")}),
+            (ValueError, "Unknown table in foreign_keys: shelves",
+             {"book_id": ("shelves", "id")}),
+            # a table cannot point at itself: it is not there yet
+            (ValueError, "Unknown table in foreign_keys: notes",
+             {"book_id": ("notes", "id")}),
+            (ValueError, "Unknown table in foreign_keys: _sequences",
+             {"title": ("_sequences", "name")}),
+            (ValueError, "title is not the primary key of books",
+             {"title": ("books", "title")}),
+            (ValueError, "title is text and books.id is int",
+             {"title": ("books", "id")}),
+            (TypeError, not_a_pair, {"book_id": "books"}),
+            (TypeError, not_a_pair, {"book_id": ["books", "id"]}),
+            (TypeError, "foreign_keys must map a column",
+             [("book_id", "books", "id")]),
+        ]
+        for error, text, foreign_keys in wrong:
+            with self.subTest(foreign_keys=foreign_keys):
+                with self.assertRaisesRegex(error, text):
+                    self.db.create_table(
+                        "notes",
+                        columns,
+                        primary_key="id",
+                        foreign_keys=foreign_keys,  # type: ignore[arg-type]
+                    )
+                self.assertFalse((self.data_dir / "notes.csv").exists())
+
+    def test_a_foreign_key_must_point_at_a_whole_primary_key(self) -> None:
+        self.db.create_table(
+            "seats",
+            {"show": "text", "seat": "int"},
+            primary_key=("show", "seat"),
+        )
+        with self.assertRaisesRegex(ValueError, "seat is not the primary key"):
+            self.db.create_table(
+                "tickets",
+                {"id": "int", "seat": "int"},
+                primary_key="id",
+                foreign_keys={"seat": ("seats", "seat")},
+            )
 
 
 if __name__ == "__main__":

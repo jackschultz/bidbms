@@ -1,0 +1,90 @@
+{
+ "tables": [
+  {"name": "friends", "primary_key": ["id"], "columns": [{"name": "id", "type": "int"}, {"name": "name", "type": "text"}]},
+  {"name": "books", "primary_key": ["id"], "columns": [{"name": "id", "type": "int"}, {"name": "title", "type": "text"}]},
+  {"name": "loans", "primary_key": ["id"], "columns": [{"name": "id", "type": "int"}, {"name": "book_id", "type": "int"}, {"name": "friend_id", "type": "int"}, {"name": "lent_at", "type": "date"}, {"name": "returned_at", "type": "date", "nullable": true}], "foreign_keys": {"book_id": ["books", "id"], "friend_id": ["friends", "id"]}}],
+ "rows": {
+  "friends": [[1, "Paul Beatty"], [2, "Kazuo Ishiguro"], [3, "Haruki Murakami"]],
+  "books": [[1, "Lonesome Dove"], [3, "My Struggle: Book 1"], [6, "Kafka on the Shore"], [9, "Catch-22"], [12, "The Unconsoled"]],
+  "loans": [[1, 1, 2, "2026-10-02", "2026-10-20"], [2, 9, 1, "2026-11-20", null], [3, 3, 2, "2026-11-24", null], [4, 6, 1, "2026-11-28", null]]},
+ "cases": [
+  {"name": "insert_a_loan_with_its_book_and_friend",
+   "steps": [
+    {"insert": {"table": "loans", "values": {"id": 5, "book_id": 12, "friend_id": 3, "lent_at": "2026-12-01", "returned_at": null}}}]},
+  {"name": "insert_a_loan_for_a_book_that_is_not_there",
+   "about": "No book has id 99, so the loan is refused and loans stays as it was.",
+   "steps": [
+    {"insert": {"table": "loans", "values": {"id": 5, "book_id": 99, "friend_id": 3, "lent_at": "2026-12-01", "returned_at": null}}}]},
+  {"name": "insert_a_loan_for_a_friend_who_is_not_there",
+   "steps": [
+    {"insert": {"table": "loans", "values": {"id": 5, "book_id": 12, "friend_id": 99, "lent_at": "2026-12-01", "returned_at": null}}}]},
+  {"name": "insert_many_loans_one_with_no_book",
+   "about": "The second row has no book. Neither row is written.",
+   "steps": [
+    {"insert_many": {"table": "loans", "rows": [{"id": 5, "book_id": 12, "friend_id": 3, "lent_at": "2026-12-01", "returned_at": null}, {"id": 6, "book_id": 99, "friend_id": 3, "lent_at": "2026-12-01", "returned_at": null}]}}]},
+  {"name": "update_a_loan_to_another_friend",
+   "steps": [
+    {"update": {"table": "loans", "values": {"friend_id": 3}, "where": [["id", "=", 2]]}}]},
+  {"name": "update_a_loan_to_a_friend_who_is_not_there",
+   "steps": [
+    {"update": {"table": "loans", "values": {"friend_id": 99}, "where": [["id", "=", 2]]}}]},
+  {"name": "update_every_loan_to_a_book_that_is_not_there",
+   "about": "Every row would break the foreign key, and none is changed.",
+   "steps": [
+    {"update": {"table": "loans", "values": {"book_id": 99}}}]},
+  {"name": "delete_a_friend_with_loans",
+   "about": "Paul Beatty has two loans, so the delete is refused.",
+   "steps": [
+    {"delete": {"table": "friends", "where": [["id", "=", 1]]}}]},
+  {"name": "delete_a_friend_with_no_loans",
+   "steps": [
+    {"delete": {"table": "friends", "where": [["id", "=", 3]]}}]},
+  {"name": "delete_a_book_whose_loan_was_returned",
+   "about": "Lonesome Dove came back, and its loan row still points at it.",
+   "steps": [
+    {"delete": {"table": "books", "where": [["id", "=", 1]]}}]},
+  {"name": "delete_a_book_nobody_borrowed",
+   "steps": [
+    {"delete": {"table": "books", "where": [["id", "=", 12]]}}]},
+  {"name": "delete_the_loans_then_the_friend",
+   "steps": [
+    {"delete": {"table": "loans", "where": [["friend_id", "=", 1]]}},
+    {"delete": {"table": "friends", "where": [["id", "=", 1]]}}]},
+  {"name": "delete_every_friend",
+   "about": "Two of the three friends have loans. The delete is refused whole, and Haruki Murakami stays too.",
+   "steps": [
+    {"delete": {"table": "friends"}}]},
+  {"name": "change_the_id_of_a_friend_with_loans",
+   "about": "Loans point at id 1, so the key cannot change under them.",
+   "steps": [
+    {"update": {"table": "friends", "values": {"id": 10}, "where": [["id", "=", 1]]}}]},
+  {"name": "change_the_id_of_a_friend_with_no_loans",
+   "steps": [
+    {"update": {"table": "friends", "values": {"id": 10}, "where": [["id", "=", 3]]}}]},
+  {"name": "a_null_foreign_key_is_not_checked",
+   "about": "A book in no series holds NULL, which points at nothing and is not checked. A series can go once no book points at it.",
+   "tables": [{"name": "series", "primary_key": ["id"], "columns": [{"name": "id", "type": "int"}, {"name": "name", "type": "text"}]}, {"name": "books", "primary_key": ["id"], "columns": [{"name": "id", "type": "int"}, {"name": "title", "type": "text"}, {"name": "series_id", "type": "int", "nullable": true}], "foreign_keys": {"series_id": ["series", "id"]}}],
+   "rows": {"series": [[1, "Dune"]], "books": [[1, "Dune", 1], [2, "Emma", null]]},
+   "steps": [
+    {"insert": {"table": "books", "values": {"id": 3, "title": "Stoner", "series_id": null}}},
+    {"insert": {"table": "books", "values": {"id": 4, "title": "Children of Dune", "series_id": 99}}},
+    {"delete": {"table": "series", "where": [["id", "=", 1]]}},
+    {"update": {"table": "books", "values": {"series_id": null}, "where": [["id", "=", 1]]}},
+    {"delete": {"table": "series", "where": [["id", "=", 1]]}}]},
+  {"name": "update_to_a_missing_friend_that_matches_no_loan",
+   "about": "No loan has id 50, so no row is written and nothing is checked.",
+   "steps": [{"update": {"table": "loans", "values": {"friend_id": 99}, "where": [["id", "=", 50]]}}]},
+  {"name": "write_the_same_id_to_a_friend_with_loans",
+   "about": "The key is written and not changed, so every loan still points at a row.",
+   "steps": [{"update": {"table": "friends", "values": {"id": 1}, "where": [["id", "=", 1]]}}]},
+  {"name": "insert_a_taken_id_for_a_book_that_is_not_there",
+   "about": "Two rules are broken, and the taken key is the one reported.",
+   "steps": [{"insert": {"table": "loans", "values": {"id": 1, "book_id": 99, "friend_id": 3, "lent_at": "2026-12-01", "returned_at": null}}}]},
+  {"name": "update_every_loan_to_one_id_and_a_book_that_is_not_there",
+   "about": "Two rules are broken, and the taken key is the one reported.",
+   "steps": [{"update": {"table": "loans", "values": {"id": 7, "book_id": 99}}}]},
+  {"name": "change_a_friend_with_loans_to_a_taken_id",
+   "about": "Two rules are broken, and the taken key is the one reported.",
+   "steps": [{"update": {"table": "friends", "values": {"id": 2}, "where": [["id", "=", 1]]}}]}
+ ]
+}

@@ -83,6 +83,14 @@ def plan(case: Case) -> list[tuple[int, Step]]:
     return out
 
 
+def start(case: Case, engine: Engine) -> None:
+    """Make the case's tables and load their rows, a table after every table
+    it points at."""
+    engine.start(case.tables)
+    for table in case.tables:
+        engine.load(table, case.rows.get(table.name, ()))
+
+
 def play(case: Case, engine: Engine) -> list[Outcome]:
     """One engine's outcome for each step in the plan."""
     missing = sorted(case.needs() - engine.features())
@@ -90,9 +98,7 @@ def play(case: Case, engine: Engine) -> list[Outcome]:
         return [NotBuilt(missing[0])]
     tables = case.by_name
     try:
-        engine.start(case.tables)
-        for name, rows in case.rows.items():
-            engine.load(tables[name], rows)
+        start(case, engine)
     except Exception as exc:
         return [Crashed(f"could not set up the case: {type(exc).__name__}: {exc}")]
     return [engine.run(step, tables) for _, step in plan(case)]
@@ -150,9 +156,7 @@ def check_printed(case: Case, engine: Engine, sql: Engine) -> Verdict | None:
     listed: list[str] = []
     try:
         for one in (engine, sql):
-            one.start(case.tables)
-            for table, rows in case.rows.items():
-                one.load(tables[table], rows)
+            start(case, one)
     except Exception:
         return None
     for n, step in enumerate(case.steps, start=1):

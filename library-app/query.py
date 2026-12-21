@@ -7,22 +7,20 @@ LOAN_DAYS = 14
 
 db = BIDBMS("../data")
 books = db.table("books")
+friends = db.table("friends")
+loans = db.table("loans")
 
 murakami = (
     books.where("author", "=", "Haruki Murakami")
     .order_by("year")
-    .select("title", "year", "rating", "lent_at")
+    .select("id", "title", "year", "rating")
     .all()
 )
 for book in murakami:
-    if book["lent_at"] is None:
-        print(f"At home: {book['title']} ({book['year']}, rating {book['rating']})")
-    else:
-        due = book["lent_at"] + timedelta(days=LOAN_DAYS)
-        print(
-            f"Lent out: {book['title']} "
-            f"(rating {book['rating']}, due {due})"
-        )
+    print(
+        f"#{book['id']}: {book['title']} "
+        f"({book['year']}, rating {book['rating']})"
+    )
 
 top_hardcovers = (
     books.where("hardcover", "=", True)
@@ -39,28 +37,21 @@ for book in top_hardcovers:
         f"acquired {book['acquired_on']})"
     )
 
-recent_available = (
-    books.where("year", ">=", 1990).where("lent_at", "is", None)
+open_loans = loans.where("returned_at", "is", None)
+open_loans_ordered = open_loans.order_by("lent_at").select(
+    "id", "book_id", "friend_id", "lent_at"
 )
-total_recent = recent_available.count()
-oldest_two = (
-    recent_available.order_by("year")
-    .limit(2)
-    .select("title", "author", "copy")
-)
-print(f"\nOldest 2 of {total_recent} available books (1990+):")
-for book in oldest_two.all():
-    print(f"  - {book['title']} — {book['author']} (copy {book['copy']})")
+print(f"\nOpen loans ({open_loans.count()}):")
+for loan in open_loans_ordered.all():
+    due = loan["lent_at"] + timedelta(days=LOAN_DAYS)
+    print(
+        f"  - loan #{loan['id']}: book_id={loan['book_id']} "
+        f"friend_id={loan['friend_id']} (lent {loan['lent_at']}, due {due})"
+    )
 
-next_due = (
-    books.where("lent_at", "is not", None)
-    .order_by("lent_at")
-    .select("title", "lent_at")
-    .first()
-)
-if next_due is not None:
-    due = next_due["lent_at"] + timedelta(days=LOAN_DAYS)
-    print(f"\nNext book due: {next_due['title']} (due {due})")
+print(f"\nFriends ({friends.count()}):")
+for friend in friends.order_by("id").select("id", "name").all():
+    print(f"  - #{friend['id']}: {friend['name']}")
 
 print("\nQuery plan (EXPLAIN ANALYZE):")
-print(oldest_two.explain(analyze=True))
+print(open_loans_ordered.explain(analyze=True))

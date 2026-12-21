@@ -1,13 +1,13 @@
-title,author,year,copy,hardcover,rating,acquired_on,added_at,lent_at
-Lonesome Dove,Larry McMurtry,1985,1,true,4.95,2023-05-14,2026-11-01T14:00:00Z,
-Lonesome Dove,Larry McMurtry,1985,2,false,4.95,2024-02-19,2026-11-01T14:05:00Z,
-My Struggle: Book 1,Karl Ove Knausgård,2009,1,false,4.60,2024-06-03,2026-11-02T15:10:00Z,2026-11-24
-The Morning Star,Karl Ove Knausgård,2020,1,true,4.50,2025-01-12,2026-11-02T15:12:00Z,
-The Wind-Up Bird Chronicle,Haruki Murakami,1994,1,true,4.85,2022-09-20,2026-11-03T16:00:00Z,
-Kafka on the Shore,Haruki Murakami,2002,1,false,4.70,2023-08-11,2026-11-03T16:05:00Z,2026-11-28
-Killing Commendatore,Haruki Murakami,2017,1,true,4.25,2024-11-05,2026-11-03T16:10:00Z,
-Seeing That Frees,Rob Burbea,2014,1,false,4.90,2023-03-28,2026-11-04T17:00:00Z,
-Catch-22,Joseph Heller,1961,1,false,4.50,2021-10-15,2026-11-05T18:00:00Z,2026-11-20
-One Hundred Years of Solitude,Gabriel García Márquez,1967,1,true,4.80,2022-04-09,2026-11-05T18:15:00Z,
-The Remains of the Day,Kazuo Ishiguro,1989,1,false,4.75,2024-07-22,2026-11-06T19:00:00Z,
-The Unconsoled,Kazuo Ishiguro,1995,1,false,4.10,2025-04-30,2026-11-06T19:05:00Z,
+title,author,year,copy,hardcover,rating,acquired_on,added_at
+Lonesome Dove,Larry McMurtry,1985,1,true,4.95,2023-05-14,2026-11-01T14:00:00Z
+Lonesome Dove,Larry McMurtry,1985,2,false,4.95,2024-02-19,2026-11-01T14:05:00Z
+My Struggle: Book 1,Karl Ove Knausgård,2009,1,false,4.60,2024-06-03,2026-11-02T15:10:00Z
+The Morning Star,Karl Ove Knausgård,2020,1,true,4.50,2025-01-12,2026-11-02T15:12:00Z
+The Wind-Up Bird Chronicle,Haruki Murakami,1994,1,true,4.85,2022-09-20,2026-11-03T16:00:00Z
+Kafka on the Shore,Haruki Murakami,2002,1,false,4.70,2023-08-11,2026-11-03T16:05:00Z
+Killing Commendatore,Haruki Murakami,2017,1,true,4.25,2024-11-05,2026-11-03T16:10:00Z
+Seeing That Frees,Rob Burbea,2014,1,false,4.90,2023-03-28,2026-11-04T17:00:00Z
+Catch-22,Joseph Heller,1961,1,false,4.50,2021-10-15,2026-11-05T18:00:00Z
+One Hundred Years of Solitude,Gabriel García Márquez,1967,1,true,4.80,2022-04-09,2026-11-05T18:15:00Z
+The Remains of the Day,Kazuo Ishiguro,1989,1,false,4.75,2024-07-22,2026-11-06T19:00:00Z
+The Unconsoled,Kazuo Ishiguro,1995,1,false,4.10,2025-04-30,2026-11-06T19:05:00Z
