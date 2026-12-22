@@ -166,7 +166,7 @@ def check_printed(case: Case, engine: Engine, sql: Engine) -> Verdict | None:
             if type(mine) is not type(theirs):
                 break  # the two now hold different rows
             continue
-        if not isinstance(step, Read | Count) or getattr(step, "joins", ()):
+        if not isinstance(step, Read | Count):
             continue
         try:
             text, params = engine.printed(step)

@@ -7,6 +7,7 @@ import operator
 import re
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import IO, Any
 
@@ -267,6 +268,48 @@ def format_predicate(col: str, raw_op: str, val: Any) -> str:
     return f"{col} {op} {val!r}"
 
 
+@dataclass(frozen=True)
+class Join:
+    """One more table in a query, matched where two columns are equal.
+
+    outer_col is a column of the tables before it in the query and inner_col
+    is a column of this table. Both are named table.column.
+    """
+
+    kind: str
+    path: Path
+    table: str
+    columns: dict[str, ColumnDef]
+    outer_col: str
+    inner_col: str
+
+
+def joined_columns(
+    table: str, columns: dict[str, ColumnDef], joins: tuple[Join, ...]
+) -> dict[str, ColumnDef]:
+    """The columns of the rows a query reads.
+
+    With no join they are the table's own. With a join each is named
+    table.column, since two tables can share a column name, in the order
+    the tables were joined. A left join fills its table's columns with NULL
+    for a row with no match; a full outer join can fill either side with NULL.
+    """
+    if not joins:
+        return columns
+    out = {f"{table}.{col}": col_def for col, col_def in columns.items()}
+    for join in joins:
+        if join.kind == "full":
+            out = {
+                name: replace(col_def, nullable=True)
+                for name, col_def in out.items()
+            }
+        for col, col_def in join.columns.items():
+            if join.kind in ("left", "full"):
+                col_def = replace(col_def, nullable=True)
+            out[f"{join.table}.{col}"] = col_def
+    return out
+
+
 class PlanNode:
     """Base iterator-model plan node exposing open() / next() / close()."""
 
@@ -306,14 +349,21 @@ class Scan(PlanNode):
         table: str,
         columns: dict[str, ColumnDef],
         needed: tuple[str, ...],
+        *,
+        qualified: bool = False,
     ) -> None:
         self.path = path
         self.table = table
         self.columns = columns
         self.needed = needed
+        # In a join, a row names each cell table.column.
+        self.names = tuple(
+            f"{table}.{col}" if qualified else col for col in needed
+        )
         col_index = {col: idx for idx, col in enumerate(columns)}
         self._needed_specs = tuple(
-            (col_index[col], col, columns[col]) for col in needed
+            (col_index[col], name, columns[col])
+            for col, name in zip(needed, self.names)
         )
         self.bytes_read: int = 0
         self._file: IO[str] | None = None
@@ -327,8 +377,9 @@ class Scan(PlanNode):
         return (f"bytes={self.bytes_read:,}",)
 
     def open(self) -> None:
+        # A join opens its inner Scan once for each outer row, so bytes_read
+        # adds up over every open.
         self.close()
-        self.bytes_read = 0
         self._file = open(self.path, newline="", encoding="utf-8")
         try:
             self._rows = open_csv_rows(self._file, self.path.name, self.columns)
@@ -352,12 +403,108 @@ class Scan(PlanNode):
             try:
                 raw_stream = getattr(self._file, "buffer", None)
                 if raw_stream is not None and hasattr(raw_stream, "raw"):
-                    self.bytes_read = raw_stream.raw.tell()
+                    self.bytes_read += raw_stream.raw.tell()
             except OSError:
                 pass
             self._file.close()
             self._file = None
             self._rows = None
+
+
+class NestedLoopJoin(PlanNode):
+    """Join two inputs: for each outer row, read the whole inner input and
+    return each pair of rows whose join columns are equal.
+
+    The inner input is opened again for every outer row, so the join reads
+    (outer rows × inner rows) inner rows. A NULL in a join column equals
+    nothing. A left join also returns an outer row that matched nothing,
+    once, with NULL in every inner column; a full outer join additionally
+    scans the inner input once more at the end to emit any inner rows that
+    matched nothing, with NULL in every outer column.
+    """
+
+    def __init__(
+        self,
+        outer: PlanNode,
+        inner: PlanNode,
+        outer_col: str,
+        inner_col: str,
+        kind: str,
+        outer_names: tuple[str, ...],
+        inner_names: tuple[str, ...],
+    ) -> None:
+        self.outer = outer
+        self.inner = inner
+        self.outer_col = outer_col
+        self.inner_col = inner_col
+        self.kind = kind
+        self._no_outer_match: Row = dict.fromkeys(outer_names)
+        self._no_inner_match: Row = dict.fromkeys(inner_names)
+        self._outer_row: Row | None = None
+        self._matched: bool = False
+        self._matched_inner: set[int] = set()
+        self._inner_idx: int = 0
+        self._emitting_unmatched_inner: bool = False
+
+    def children(self) -> tuple[PlanNode, ...]:
+        return (self.outer, self.inner)
+
+    def set_children(self, children: tuple[PlanNode, ...]) -> None:
+        self.outer, self.inner = children
+
+    def describe(self) -> str:
+        names = {
+            "inner": "Nested Loop Join",
+            "left": "Nested Loop Left Join",
+            "full": "Nested Loop Full Join",
+        }
+        return f"{names[self.kind]} ({self.outer_col} = {self.inner_col})"
+
+    def open(self) -> None:
+        # The inner input is opened in next(), once for each outer row.
+        self._outer_row = None
+        self._matched = False
+        self._matched_inner = set()
+        self._inner_idx = 0
+        self._emitting_unmatched_inner = False
+        self.outer.open()
+
+    def next(self) -> Row | None:
+        while True:
+            if self._emitting_unmatched_inner:
+                while (inner_row := self.inner.next()) is not None:
+                    idx = self._inner_idx
+                    self._inner_idx += 1
+                    if idx not in self._matched_inner:
+                        return {**self._no_outer_match, **inner_row}
+                return None
+
+            if self._outer_row is None:
+                self._outer_row = self.outer.next()
+                if self._outer_row is None:
+                    if self.kind != "full":
+                        return None
+                    self._emitting_unmatched_inner = True
+                    self._inner_idx = 0
+                    self.inner.open()
+                    continue
+                self._matched = False
+                self._inner_idx = 0
+                self.inner.open()
+
+            key = self._outer_row[self.outer_col]
+            while (inner_row := self.inner.next()) is not None:
+                idx = self._inner_idx
+                self._inner_idx += 1
+                if key is not None and inner_row[self.inner_col] == key:
+                    self._matched = True
+                    if self.kind == "full":
+                        self._matched_inner.add(idx)
+                    return {**self._outer_row, **inner_row}
+
+            outer_row, self._outer_row = self._outer_row, None
+            if self.kind in ("left", "full") and not self._matched:
+                return {**outer_row, **self._no_inner_match}
 
 
 class Filter(PlanNode):
@@ -597,6 +744,7 @@ class Analyze(PlanNode):
     def __init__(self, inner: PlanNode) -> None:
         self.inner = inner
         self.blocking = inner.blocking
+        self.loops: int = 0
         self.rows_out: int = 0
         self.elapsed_s: float = 0.0
 
@@ -607,8 +755,9 @@ class Analyze(PlanNode):
         return self.inner.describe()
 
     def open(self) -> None:
-        self.rows_out = 0
-        self.elapsed_s = 0.0
+        # rows and time add up over every open: the inner side of a join is
+        # opened once for each outer row, and loops says how many times.
+        self.loops += 1
         t0 = time.perf_counter()
         self.inner.open()
         self.elapsed_s += time.perf_counter() - t0
@@ -627,7 +776,10 @@ class Analyze(PlanNode):
         self.elapsed_s += time.perf_counter() - t0
 
     def stats(self) -> str:
-        parts = [f"rows={self.rows_out:,}", *self.inner.extra_stats()]
+        parts = [f"rows={self.rows_out:,}"]
+        if self.loops > 1:
+            parts.append(f"loops={self.loops:,}")
+        parts += self.inner.extra_stats()
         parts.append(f"time={self.elapsed_s * 1000:.2f} ms")
         return "[" + ", ".join(parts) + "]"
 
@@ -642,6 +794,46 @@ def wrap_analyze(node: PlanNode) -> Analyze:
     return Analyze(node)
 
 
+def _build_source(
+    path: Path,
+    table: str,
+    columns: dict[str, ColumnDef],
+    joins: tuple[Join, ...],
+    referenced: set[str],
+) -> PlanNode:
+    """The bottom of a plan: one Scan, or a Scan joined to one more Scan for
+    each join, in the order the joins were given.
+
+    Each Scan reads only the columns the query names, counting the columns
+    its joins compare.
+    """
+    referenced = referenced | {
+        col for join in joins for col in (join.outer_col, join.inner_col)
+    }
+
+    def scan(path: Path, table: str, columns: dict[str, ColumnDef]) -> Scan:
+        prefix = f"{table}." if joins else ""
+        needed = tuple(col for col in columns if prefix + col in referenced)
+        return Scan(path, table, columns, needed, qualified=bool(joins))
+
+    base_scan = scan(path, table, columns)
+    plan: PlanNode = base_scan
+    outer_names = base_scan.names
+    for join in joins:
+        inner = scan(join.path, join.table, join.columns)
+        plan = NestedLoopJoin(
+            plan,
+            inner,
+            join.outer_col,
+            join.inner_col,
+            join.kind,
+            outer_names,
+            inner.names,
+        )
+        outer_names = outer_names + inner.names
+    return plan
+
+
 def build_plan(
     *,
     path: Path,
@@ -652,15 +844,20 @@ def build_plan(
     order_by: tuple[OrderTerm, ...],
     offset: int | None,
     limit: int | None,
+    joins: tuple[Join, ...] = (),
 ) -> PlanNode:
-    """Build an execution plan for a row-returning query."""
+    """Build an execution plan for a row-returning query.
+
+    columns are the table's own. With joins, the selected, filtered and
+    sorted columns are named table.column.
+    """
     referenced = (
         set(selected)
         | {col for col, _, _ in filters}
         | {col for col, _, _ in order_by}
     )
-    needed = tuple(col for col in columns if col in referenced)
-    plan: PlanNode = Scan(path, table, columns, needed)
+    plan = _build_source(path, table, columns, joins, referenced)
+    columns = joined_columns(table, columns, joins)
     if filters:
         plan = Filter(plan, columns, filters)
     if order_by:
@@ -680,13 +877,13 @@ def build_count_plan(
     table: str,
     columns: dict[str, ColumnDef],
     filters: tuple[Predicate, ...],
+    joins: tuple[Join, ...] = (),
 ) -> PlanNode:
     """Build an execution plan for a COUNT(*) aggregate query."""
     referenced = {col for col, _, _ in filters}
-    needed = tuple(col for col in columns if col in referenced)
-    plan: PlanNode = Scan(path, table, columns, needed)
+    plan = _build_source(path, table, columns, joins, referenced)
     if filters:
-        plan = Filter(plan, columns, filters)
+        plan = Filter(plan, joined_columns(table, columns, joins), filters)
     return Count(plan)
 
 

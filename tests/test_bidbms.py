@@ -39,7 +39,7 @@ class TestBIDBMS(unittest.TestCase):
         )
         self.assertEqual(
             repr(pending),
-            "Query(_table='items', _filters=(('name', '=', 'bolt'),), "
+            "Query(_table='items', _joins=(), _filters=(('name', '=', 'bolt'),), "
             "_select=('*',), _order_by=(), _limit=None, _offset=None)",
         )
         self.assertEqual(
@@ -682,7 +682,7 @@ class TestBIDBMS(unittest.TestCase):
             bolts._filters = ()  # type: ignore[misc]
         self.assertEqual(
             repr(bolts),
-            "Query(_table='items', _filters=(('name', '=', 'bolt'),), "
+            "Query(_table='items', _joins=(), _filters=(('name', '=', 'bolt'),), "
             "_select=None, _order_by=(), _limit=None, _offset=None)",
         )
 
@@ -931,12 +931,12 @@ class TestBIDBMS(unittest.TestCase):
         )
         self.assertEqual(
             repr(names_only),
-            "Query(_table='items', _filters=(('qty', '=', 25),), "
+            "Query(_table='items', _joins=(), _filters=(('qty', '=', 25),), "
             "_select=('name',), _order_by=(), _limit=None, _offset=None)",
         )
         self.assertEqual(
             repr(all_cols),
-            "Query(_table='items', _filters=(('qty', '=', 25),), "
+            "Query(_table='items', _joins=(), _filters=(('qty', '=', 25),), "
             "_select=('*',), _order_by=(), _limit=None, _offset=None)",
         )
 
@@ -2884,6 +2884,509 @@ class TestForeignKeys(unittest.TestCase):
                 primary_key="id",
                 foreign_keys={"seat": ("seats", "seat")},
             )
+
+
+class TestJoins(unittest.TestCase):
+    """friends, books, and the loans that point at both."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.data_dir = Path(self._tmp.name) / "db"
+        self.db = BIDBMS(self.data_dir)
+        self.db.create_table(
+            "friends", {"id": "int", "name": "text"}, primary_key="id"
+        )
+        self.db.create_table(
+            "books", {"id": "int", "title": "text"}, primary_key="id"
+        )
+        self.db.create_table(
+            "loans",
+            {
+                "id": "int",
+                "book_id": "int",
+                "friend_id": "int",
+                "lent_at": "date",
+                "returned_at": Column("date", nullable=True),
+            },
+            primary_key="id",
+            foreign_keys={
+                "book_id": ("books", "id"),
+                "friend_id": ("friends", "id"),
+            },
+        )
+        self.db.table("friends").insert_many(
+            [
+                {"id": 1, "name": "Paul Beatty"},
+                {"id": 2, "name": "Kazuo Ishiguro"},
+                {"id": 3, "name": "Haruki Murakami"},
+            ]
+        )
+        self.db.table("books").insert_many(
+            [
+                {"id": 1, "title": "Lonesome Dove"},
+                {"id": 3, "title": "My Struggle: Book 1"},
+                {"id": 6, "title": "Kafka on the Shore"},
+                {"id": 9, "title": "Catch-22"},
+                {"id": 12, "title": "The Unconsoled"},
+            ]
+        )
+        day = date.fromisoformat
+        self.db.table("loans").insert_many(
+            [
+                {"id": 1, "book_id": 1, "friend_id": 2,
+                 "lent_at": day("2026-10-02"), "returned_at": day("2026-10-20")},
+                {"id": 2, "book_id": 9, "friend_id": 1,
+                 "lent_at": day("2026-11-20"), "returned_at": None},
+                {"id": 3, "book_id": 3, "friend_id": 2,
+                 "lent_at": day("2026-11-24"), "returned_at": None},
+                {"id": 4, "book_id": 6, "friend_id": 1,
+                 "lent_at": day("2026-11-28"), "returned_at": None},
+            ]
+        )
+        self.loans_and_books = self.db.table("loans").join(
+            "books", on=("loans.book_id", "books.id")
+        )
+        self.friends_and_loans = self.db.table("friends").left_join(
+            "loans", on=("friends.id", "loans.friend_id")
+        )
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_a_join_returns_each_pair_of_matching_rows(self) -> None:
+        rows = (
+            self.loans_and_books.order_by("loans.id")
+            .select("loans.id", "books.title")
+            .all()
+        )
+        self.assertEqual(
+            rows,
+            [
+                {"loans.id": 1, "books.title": "Lonesome Dove"},
+                {"loans.id": 2, "books.title": "Catch-22"},
+                {"loans.id": 3, "books.title": "My Struggle: Book 1"},
+                {"loans.id": 4, "books.title": "Kafka on the Shore"},
+            ],
+        )
+
+    def test_on_names_its_two_columns_in_either_order(self) -> None:
+        flipped = self.db.table("loans").join(
+            "books", on=("books.id", "loans.book_id")
+        )
+        select = ("loans.id", "books.title")
+        self.assertEqual(
+            flipped.order_by("loans.id").select(*select).all(),
+            self.loans_and_books.order_by("loans.id").select(*select).all(),
+        )
+
+    def test_select_star_is_every_column_of_every_table_in_join_order(
+        self,
+    ) -> None:
+        row = self.loans_and_books.where("loans.id", "=", 2).select("*").first()
+        self.assertEqual(
+            row,
+            {
+                "loans.id": 2,
+                "loans.book_id": 9,
+                "loans.friend_id": 1,
+                "loans.lent_at": date(2026, 11, 20),
+                "loans.returned_at": None,
+                "books.id": 9,
+                "books.title": "Catch-22",
+            },
+        )
+        self.assertEqual(list(row), [
+            "loans.id", "loans.book_id", "loans.friend_id", "loans.lent_at",
+            "loans.returned_at", "books.id", "books.title",
+        ])
+
+    def test_an_inner_join_drops_a_row_with_no_match(self) -> None:
+        names = (
+            self.db.table("friends")
+            .join("loans", on=("friends.id", "loans.friend_id"))
+            .select("friends.name")
+            .all()
+        )
+        self.assertNotIn({"friends.name": "Haruki Murakami"}, names)
+        self.assertEqual(len(names), 4)
+
+    def test_a_left_join_keeps_a_row_with_no_match_once_with_nulls(
+        self,
+    ) -> None:
+        rows = (
+            self.friends_and_loans.order_by("friends.id")
+            .order_by("loans.id")
+            .select("friends.name", "loans.id", "loans.lent_at")
+            .all()
+        )
+        self.assertEqual(
+            [(r["friends.name"], r["loans.id"]) for r in rows],
+            [
+                ("Paul Beatty", 2),
+                ("Paul Beatty", 4),
+                ("Kazuo Ishiguro", 1),
+                ("Kazuo Ishiguro", 3),
+                ("Haruki Murakami", None),
+            ],
+        )
+        self.assertIsNone(rows[-1]["loans.lent_at"])
+
+    def test_a_left_joined_column_is_nullable_in_the_joined_row(self) -> None:
+        # loans.id is NOT NULL in its table and NULL for Haruki Murakami here
+        no_loan = self.friends_and_loans.where("loans.id", "is", None)
+        self.assertEqual(
+            no_loan.select("friends.name").all(),
+            [{"friends.name": "Haruki Murakami"}],
+        )
+        # a comparison with that NULL is NULL, so WHERE drops the row
+        not_two = self.friends_and_loans.where("loans.id", "!=", 2)
+        self.assertEqual(not_two.count(), 3)
+        distinct = self.friends_and_loans.where("loans.id", "is distinct from", 2)
+        self.assertEqual(distinct.count(), 4)
+        # NULLs sort last, and first when asked
+        first = self.friends_and_loans.order_by("loans.id", nulls="first")
+        self.assertEqual(
+            first.select("friends.name").first(),
+            {"friends.name": "Haruki Murakami"},
+        )
+
+    def test_a_null_in_a_join_column_equals_nothing(self) -> None:
+        for name in ("shelves", "boxes"):
+            self.db.create_table(
+                name,
+                {"id": "int", "code": Column("text", nullable=True)},
+                primary_key="id",
+            )
+            self.db.table(name).insert_many(
+                [{"id": 1, "code": "a"}, {"id": 2, "code": None}]
+            )
+        on = ("shelves.code", "boxes.code")
+        select = ("shelves.id", "boxes.id")
+        inner = self.db.table("shelves").join("boxes", on=on)
+        self.assertEqual(
+            inner.select(*select).all(), [{"shelves.id": 1, "boxes.id": 1}]
+        )
+        left = self.db.table("shelves").left_join("boxes", on=on)
+        self.assertEqual(
+            left.order_by("shelves.id").select(*select).all(),
+            [
+                {"shelves.id": 1, "boxes.id": 1},
+                {"shelves.id": 2, "boxes.id": None},
+            ],
+        )
+
+    def test_three_tables_join_in_the_order_given(self) -> None:
+        out = (
+            self.loans_and_books.join(
+                "friends", on=("loans.friend_id", "friends.id")
+            )
+            .where("loans.returned_at", "is", None)
+            .order_by("loans.lent_at")
+            .select("books.title", "friends.name")
+        )
+        self.assertEqual(
+            out.all(),
+            [
+                {"books.title": "Catch-22", "friends.name": "Paul Beatty"},
+                {
+                    "books.title": "My Struggle: Book 1",
+                    "friends.name": "Kazuo Ishiguro",
+                },
+                {
+                    "books.title": "Kafka on the Shore",
+                    "friends.name": "Paul Beatty",
+                },
+            ],
+        )
+
+    def test_an_inner_join_after_a_left_join_drops_the_null_rows(self) -> None:
+        # The Unconsoled has no loan, so its loans.friend_id is NULL, and a
+        # NULL equals no friends.id.
+        books = (
+            self.db.table("books")
+            .left_join("loans", on=("books.id", "loans.book_id"))
+            .join("friends", on=("loans.friend_id", "friends.id"))
+            .select("books.title")
+            .all()
+        )
+        self.assertEqual(len(books), 4)
+        self.assertNotIn({"books.title": "The Unconsoled"}, books)
+
+    def test_a_join_sorts_pages_and_counts(self) -> None:
+        paged = (
+            self.loans_and_books.order_by("books.title", "desc")
+            .limit(2)
+            .offset(1)
+            .select("books.title")
+        )
+        self.assertEqual(
+            paged.all(),
+            [
+                {"books.title": "Lonesome Dove"},
+                {"books.title": "Kafka on the Shore"},
+            ],
+        )
+        self.assertEqual(self.loans_and_books.count(), 4)
+        self.assertEqual(self.friends_and_loans.count(), 5)
+        returned = self.loans_and_books.where("loans.returned_at", "is not", None)
+        self.assertEqual(returned.count(), 1)
+
+    def test_sql_prints_the_joins(self) -> None:
+        query = (
+            self.loans_and_books.left_join(
+                "friends", on=("friends.id", "loans.friend_id")
+            )
+            .where("friends.name", "=", "Paul Beatty")
+            .select("books.title")
+        )
+        self.assertEqual(
+            query.sql(),
+            (
+                "SELECT books.title FROM loans "
+                "JOIN books ON loans.book_id = books.id "
+                "LEFT JOIN friends ON friends.id = loans.friend_id "
+                "WHERE friends.name = ?",
+                ["Paul Beatty"],
+            ),
+        )
+        self.assertEqual(
+            self.loans_and_books.sql(count=True),
+            (
+                "SELECT COUNT(*) FROM loans "
+                "JOIN books ON loans.book_id = books.id",
+                [],
+            ),
+        )
+
+    def test_explain_shows_a_nested_loop_reading_the_inner_table_again(
+        self,
+    ) -> None:
+        query = self.loans_and_books.select("books.title")
+        self.assertEqual(
+            query.explain(),
+            "Project (columns=books.title)\n"
+            "-> Nested Loop Join (loans.book_id = books.id)\n"
+            "  -> Scan (table=loans, columns=book_id)\n"
+            "  -> Scan (table=books, columns=id, title)",
+        )
+        analyzed = query.explain(analyze=True)
+        # 4 loans, and all 5 books read once for each of them
+        self.assertIn("Scan (table=loans, columns=book_id)  [rows=4, bytes=", analyzed)
+        self.assertIn(
+            "Scan (table=books, columns=id, title)  [rows=20, loops=4, bytes=",
+            analyzed,
+        )
+        books_bytes = (self.data_dir / "books.csv").stat().st_size
+        self.assertIn(f"loops=4, bytes={4 * books_bytes:,},", analyzed)
+        left = self.friends_and_loans.select("friends.name").explain()
+        self.assertIn(
+            "Nested Loop Left Join (friends.id = loans.friend_id)", left
+        )
+
+    def test_building_a_join_touches_no_files(self) -> None:
+        fresh = BIDBMS(Path(self._tmp.name) / "fresh")
+        pending = fresh.table("loans").join("nope", on=("loans.x", "nope.y"))
+        self.assertEqual(
+            repr(pending.select("*")),
+            "Query(_table='loans', _joins=(('inner', 'nope', "
+            "('loans.x', 'nope.y')),), _filters=(), _select=('*',), "
+            "_order_by=(), _limit=None, _offset=None)",
+        )
+        self.assertFalse((Path(self._tmp.name) / "fresh").exists())
+
+    def test_a_join_it_cannot_run_is_refused(self) -> None:
+        loans = self.db.table("loans")
+        on = ("loans.book_id", "books.id")
+        wrong: list[tuple[type[Exception], str, object]] = [
+            (ValueError, "Unknown table: shelves",
+             loans.join("shelves", on=("loans.book_id", "shelves.id"))),
+            # a table is in a query once, so it cannot join itself
+            (ValueError, "Table is already in the query: loans",
+             loans.join("loans", on=("loans.id", "loans.book_id"))),
+            (ValueError, "Table is already in the query: books",
+             loans.join("books", on=on).join("books", on=on)),
+            (TypeError, "on must be a pair of table.column names",
+             loans.join("books", on="loans.book_id")),  # type: ignore[arg-type]
+            (TypeError, "on must be a pair of table.column names",
+             loans.join("books", on=["loans.book_id", "books.id"])),  # type: ignore[arg-type]
+            (TypeError, "join\\(\\) table name must be str",
+             loans.join(7, on=on)),  # type: ignore[arg-type]
+            (ValueError, "on must compare a column of books with a column",
+             loans.join("books", on=("loans.book_id", "loans.id"))),
+            (ValueError, "on must compare a column of books with a column",
+             loans.join("books", on=("friends.id", "books.id"))),
+            (ValueError, "on must compare a column of books with a column",
+             loans.join("books", on=("book_id", "id"))),
+            (ValueError, "Unknown column: books.nope",
+             loans.join("books", on=("loans.book_id", "books.nope"))),
+            (ValueError, "Unknown column: loans.nope",
+             loans.join("books", on=("loans.nope", "books.id"))),
+            (TypeError, "loans.book_id is int and books.title is text",
+             loans.join("books", on=("loans.book_id", "books.title"))),
+        ]
+        for error, text, query in wrong:
+            with self.subTest(text=text):
+                with self.assertRaisesRegex(error, text):
+                    query.select("*").all()  # type: ignore[attr-defined]
+                with self.assertRaisesRegex(error, text):
+                    query.count()  # type: ignore[attr-defined]
+
+    def test_in_a_join_every_column_is_named_with_its_table(self) -> None:
+        joined = self.loans_and_books
+        hint = "in a join, name each column as table.column"
+        with self.assertRaisesRegex(ValueError, f"Unknown column: title; {hint}"):
+            joined.select("title").all()
+        with self.assertRaisesRegex(ValueError, f"Unknown column: id; {hint}"):
+            joined.where("id", "=", 1).select("*").all()
+        with self.assertRaisesRegex(ValueError, f"Unknown column: id; {hint}"):
+            joined.where("id", "=", 1).count()
+        with self.assertRaisesRegex(ValueError, f"Unknown column: lent_at; {hint}"):
+            joined.order_by("lent_at").select("*").all()
+        with self.assertRaisesRegex(ValueError, "Unknown column: books.nope"):
+            joined.select("books.nope").all()
+        with self.assertRaisesRegex(ValueError, "Unknown column: friends.name"):
+            joined.select("friends.name").all()
+
+    def test_a_write_cannot_follow_a_join(self) -> None:
+        joined = self.loans_and_books
+        writes = {
+            "insert": lambda: joined.insert(id=9),
+            "insert_many": lambda: joined.insert_many([{"id": 9}]),
+            "copy_from_csv": lambda: joined.copy_from_csv("nope.csv"),
+            "update": lambda: joined.where("loans.id", "=", 1).update(book_id=3),
+            "update_all": lambda: joined.update_all(book_id=3),
+            "delete": lambda: joined.where("loans.id", "=", 1).delete(),
+            "delete_all": lambda: joined.delete_all(),
+        }
+        for method, write in writes.items():
+            with self.subTest(method=method):
+                text = f"{method}\\(\\) cannot be used with \\.join"
+                with self.assertRaisesRegex(ValueError, text):
+                    write()
+        self.assertEqual(self.db.table("loans").count(), 4)
+
+    def test_a_full_join_keeps_unmatched_rows_from_both_sides(self) -> None:
+        self.db.create_table(
+            "catalog",
+            {"id": "int", "isbn": "text", "title": "text"},
+            primary_key="id",
+        )
+        self.db.create_table(
+            "shelf_scan",
+            {"id": "int", "isbn": "text", "shelf": "text"},
+            primary_key="id",
+        )
+        self.db.table("catalog").insert_many(
+            [
+                {"id": 1, "isbn": "978-0-1", "title": "Lonesome Dove"},
+                {"id": 2, "isbn": "978-0-2", "title": "Catch-22"},
+                {"id": 3, "isbn": "978-0-3", "title": "The Unconsoled"},
+            ]
+        )
+        self.db.table("shelf_scan").insert_many(
+            [
+                {"id": 1, "isbn": "978-0-1", "shelf": "A1"},
+                {"id": 2, "isbn": "978-0-3", "shelf": "B2"},
+                {"id": 3, "isbn": "978-0-9", "shelf": "C4"},
+            ]
+        )
+        reconcile = self.db.table("catalog").full_join(
+            "shelf_scan", on=("catalog.isbn", "shelf_scan.isbn")
+        )
+        rows = (
+            reconcile.order_by("catalog.id")
+            .order_by("shelf_scan.id")
+            .select("catalog.title", "shelf_scan.isbn", "shelf_scan.shelf")
+            .all()
+        )
+        self.assertEqual(
+            rows,
+            [
+                {
+                    "catalog.title": "Lonesome Dove",
+                    "shelf_scan.isbn": "978-0-1",
+                    "shelf_scan.shelf": "A1",
+                },
+                {
+                    "catalog.title": "Catch-22",
+                    "shelf_scan.isbn": None,
+                    "shelf_scan.shelf": None,
+                },
+                {
+                    "catalog.title": "The Unconsoled",
+                    "shelf_scan.isbn": "978-0-3",
+                    "shelf_scan.shelf": "B2",
+                },
+                {
+                    "catalog.title": None,
+                    "shelf_scan.isbn": "978-0-9",
+                    "shelf_scan.shelf": "C4",
+                },
+            ],
+        )
+        # Outer columns become nullable in a full join, so IS NULL finds right-only rows
+        uncataloged = reconcile.where("catalog.id", "is", None).select(
+            "shelf_scan.isbn", "shelf_scan.shelf"
+        )
+        self.assertEqual(
+            uncataloged.all(),
+            [{"shelf_scan.isbn": "978-0-9", "shelf_scan.shelf": "C4"}],
+        )
+        self.assertEqual(
+            reconcile.select("catalog.title", "shelf_scan.shelf").sql(),
+            (
+                "SELECT catalog.title, shelf_scan.shelf FROM catalog "
+                "FULL OUTER JOIN shelf_scan ON catalog.isbn = shelf_scan.isbn",
+                [],
+            ),
+        )
+        plan = reconcile.select("catalog.title", "shelf_scan.shelf").explain(
+            analyze=True
+        )
+        self.assertIn(
+            "Nested Loop Full Join (catalog.isbn = shelf_scan.isbn)", plan
+        )
+        # 3 catalog rows + 1 final pass over shelf_scan = 4 loops
+        self.assertIn("loops=4", plan)
+
+    def test_a_full_join_with_null_keys_and_empty_tables(self) -> None:
+        for name in ("shelves", "boxes"):
+            self.db.create_table(
+                name,
+                {"id": "int", "code": Column("text", nullable=True)},
+                primary_key="id",
+            )
+        self.db.table("shelves").insert_many(
+            [{"id": 1, "code": "a"}, {"id": 2, "code": None}]
+        )
+        self.db.table("boxes").insert_many(
+            [{"id": 1, "code": "a"}, {"id": 2, "code": None}]
+        )
+        full = (
+            self.db.table("shelves")
+            .full_join("boxes", on=("shelves.code", "boxes.code"))
+            .order_by("shelves.id")
+            .order_by("boxes.id")
+            .select("shelves.id", "boxes.id")
+        )
+        # NULL never matches NULL, so both NULL rows stay separate
+        self.assertEqual(
+            full.all(),
+            [
+                {"shelves.id": 1, "boxes.id": 1},
+                {"shelves.id": 2, "boxes.id": None},
+                {"shelves.id": None, "boxes.id": 2},
+            ],
+        )
+
+        self.db.table("shelves").delete_all()
+        self.assertEqual(
+            full.all(),
+            [
+                {"shelves.id": None, "boxes.id": 1},
+                {"shelves.id": None, "boxes.id": 2},
+            ],
+        )
 
 
 if __name__ == "__main__":

@@ -1,0 +1,38 @@
+{
+ "tables": [
+  {"name": "friends", "primary_key": ["id"], "columns": [{"name": "id", "type": "int"}, {"name": "name", "type": "text"}]},
+  {"name": "books", "primary_key": ["id"], "columns": [{"name": "id", "type": "int"}, {"name": "title", "type": "text"}]},
+  {"name": "loans", "primary_key": ["id"], "columns": [{"name": "id", "type": "int"}, {"name": "book_id", "type": "int"}, {"name": "friend_id", "type": "int"}, {"name": "lent_at", "type": "date"}, {"name": "returned_at", "type": "date", "nullable": true}], "foreign_keys": {"book_id": ["books", "id"], "friend_id": ["friends", "id"]}}],
+ "rows": {
+  "friends": [[1, "Paul Beatty"], [2, "Kazuo Ishiguro"], [3, "Haruki Murakami"]],
+  "books": [[1, "Lonesome Dove"], [3, "My Struggle: Book 1"], [6, "Kafka on the Shore"], [9, "Catch-22"], [12, "The Unconsoled"]],
+  "loans": [[1, 1, 2, "2026-10-02", "2026-10-20"], [2, 9, 1, "2026-11-20", null], [3, 3, 2, "2026-11-24", null], [4, 6, 1, "2026-11-28", null]]},
+ "cases": [
+  {"name": "who_has_which_book",
+   "about": "Three tables joined, for the loans still out.",
+   "steps": [
+    {"read": {"table": "loans", "joins": [{"table": "books", "on": ["loans.book_id", "books.id"]}, {"table": "friends", "on": ["loans.friend_id", "friends.id"]}], "select": ["books.title", "friends.name", "loans.lent_at"], "where": [["loans.returned_at", "is", null]], "order_by": [["loans.lent_at"], ["loans.id"], ["books.id"], ["friends.id"]]}}]},
+  {"name": "every_loan_of_one_friend",
+   "steps": [
+    {"read": {"table": "friends", "joins": [{"table": "loans", "on": ["friends.id", "loans.friend_id"]}, {"table": "books", "on": ["books.id", "loans.book_id"]}], "select": ["books.title", "loans.lent_at", "loans.returned_at"], "where": [["friends.name", "=", "Kazuo Ishiguro"]], "order_by": [["loans.id"], ["friends.id"], ["books.id"]]}}]},
+  {"name": "friends_and_their_loans",
+   "about": "Haruki Murakami has no loan and is still there, with NULL for the loan.",
+   "steps": [
+    {"read": {"table": "friends", "joins": [{"table": "loans", "on": ["friends.id", "loans.friend_id"], "kind": "left"}], "select": ["friends.name", "loans.id", "loans.lent_at"], "order_by": [["friends.id"], ["loans.id"]]}}]},
+  {"name": "friends_with_no_loan",
+   "steps": [
+    {"read": {"table": "friends", "joins": [{"table": "loans", "on": ["friends.id", "loans.friend_id"], "kind": "left"}], "select": ["friends.name"], "where": [["loans.id", "is", null]]}}]},
+  {"name": "books_never_lent",
+   "about": "Only The Unconsoled. Lonesome Dove is back on the shelf, and it has a loan row.",
+   "steps": [
+    {"read": {"table": "books", "joins": [{"table": "loans", "on": ["loans.book_id", "books.id"], "kind": "left"}], "select": ["books.title"], "where": [["loans.id", "is", null]]}}]},
+  {"name": "books_their_loans_and_who_has_them",
+   "about": "Two left joins in a row. A book with no loan has NULL for the loan and for the friend.",
+   "steps": [
+    {"read": {"table": "books", "joins": [{"table": "loans", "on": ["loans.book_id", "books.id"], "kind": "left"}, {"table": "friends", "on": ["friends.id", "loans.friend_id"], "kind": "left"}], "select": ["books.title", "loans.lent_at", "friends.name"], "order_by": [["books.id"], ["loans.id"], ["friends.id"]]}}]},
+  {"name": "an_inner_join_after_a_left_join",
+   "about": "Joins apply in the order written. The inner join finds no friend for a NULL loan, so The Unconsoled goes.",
+   "steps": [
+    {"read": {"table": "books", "joins": [{"table": "loans", "on": ["loans.book_id", "books.id"], "kind": "left"}, {"table": "friends", "on": ["friends.id", "loans.friend_id"]}], "select": ["books.title", "friends.name"], "order_by": [["books.id"], ["loans.id"], ["friends.id"]]}}]}
+ ]
+}

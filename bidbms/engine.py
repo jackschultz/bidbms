@@ -19,6 +19,7 @@ from .executor import (
     NULLS_ORDERS,
     PATTERN_OPERATORS,
     SET_OPERATORS,
+    Join,
     OrderTerm,
     PlanNode,
     Predicate,
@@ -27,6 +28,7 @@ from .executor import (
     build_plan,
     execute_plan,
     format_plan,
+    joined_columns,
     prepare_checks,
     row_matches,
     validate_filter_shape,
@@ -220,14 +222,14 @@ def _resolve_foreign_keys(
         ref_table, ref_column = target
         if ref_table not in schemas or ref_table in SYSTEM_TABLES:
             raise ValueError(f"Unknown table in foreign_keys: {ref_table}")
-        parent = schemas[ref_table]
-        if parent.primary_key != (ref_column,):
+        referenced = schemas[ref_table]
+        if referenced.primary_key != (ref_column,):
             raise ValueError(
                 f"A foreign key must point at a primary key: "
                 f"{ref_column} is not the primary key of {ref_table}"
             )
         mine = columns[col].col_type.name
-        theirs = parent.columns[ref_column].col_type.name
+        theirs = referenced.columns[ref_column].col_type.name
         if mine != theirs:
             raise ValueError(
                 f"Foreign key types differ: {col} is {mine} and "
@@ -386,10 +388,12 @@ class Sequence:
 
 @dataclass(frozen=True)
 class Query:
-    """An immutable query bound to one table."""
+    """An immutable query that starts from one table and can join more."""
 
     _db: BIDBMS = field(repr=False)
     _table: str
+    # kind ("inner", "left", or "full"), the table, and the two columns to compare
+    _joins: tuple[tuple[str, Any, Any], ...] = ()
     _filters: tuple[tuple[str, str, Any], ...] = ()
     _select: tuple[str, ...] | None = None
     _order_by: tuple[tuple[str, str, str], ...] = ()
@@ -398,6 +402,24 @@ class Query:
 
     def _table_path(self) -> Path:
         return self._db.data_dir / f"{self._table}.csv"
+
+    def join(self, table: str, *, on: tuple[str, str]) -> Query:
+        """Add a table with an inner join: a row for each pair of rows whose
+        two columns are equal, e.g. .join("books", on=("loans.book_id",
+        "books.id")). From here every column is named table.column."""
+        return replace(self, _joins=self._joins + (("inner", table, on),))
+
+    def left_join(self, table: str, *, on: tuple[str, str]) -> Query:
+        """Add a table with a left join: an inner join that also keeps each
+        row so far that matched nothing, with NULL in the new table's
+        columns."""
+        return replace(self, _joins=self._joins + (("left", table, on),))
+
+    def full_join(self, table: str, *, on: tuple[str, str]) -> Query:
+        """Add a table with a full outer join: keeps matched pairs, unmatched
+        rows from the left (with NULL on the right), and unmatched rows from
+        the right (with NULL on the left)."""
+        return replace(self, _joins=self._joins + (("full", table, on),))
 
     def select(self, *columns: str) -> Query:
         return replace(self, _select=columns)
@@ -475,9 +497,18 @@ class Query:
         against _structure.csv or quoted, so a name that is an SQL keyword,
         such as table or order, makes SQL that PostgreSQL and SQLite reject.
         """
+        join_words = {
+            "inner": "JOIN",
+            "left": "LEFT JOIN",
+            "full": "FULL OUTER JOIN",
+        }
+        source = self._table
+        for kind, table, (left, right) in self._validate_joins_shape():
+            word = join_words[kind]
+            source += f" {word} {table} ON {left} = {right}"
         if count:
-            self._require_no_read_clauses("sql(count=True)")
-            parts = [f"SELECT COUNT(*) FROM {self._table}"]
+            self._require_no_read_clauses("sql(count=True)", joins=True)
+            parts = [f"SELECT COUNT(*) FROM {source}"]
             order_terms: tuple[OrderTerm, ...] = ()
             limit_val: int | None = None
             offset_val: int | None = None
@@ -486,7 +517,7 @@ class Query:
             order_terms = self._validate_order_by_shape()
             limit_val = self._validate_bound("limit", self._limit)
             offset_val = self._validate_bound("offset", self._offset)
-            parts = [f"SELECT {cols} FROM {self._table}"]
+            parts = [f"SELECT {cols} FROM {source}"]
 
         params: list[Any] = []
         if self._filters:
@@ -526,9 +557,91 @@ class Query:
             parts.append(f"OFFSET {offset_val}")
         return " ".join(parts), params
 
+    def _validate_joins_shape(self) -> tuple[tuple[str, str, tuple[str, str]], ...]:
+        """Check each join's shape, which needs no disk read."""
+        for _kind, table, on in self._joins:
+            if not isinstance(table, str):
+                raise TypeError("join() table name must be str")
+            if not (
+                isinstance(on, tuple)
+                and len(on) == 2
+                and all(isinstance(col, str) for col in on)
+            ):
+                raise TypeError(
+                    "on must be a pair of table.column names, "
+                    "e.g. on=('loans.book_id', 'books.id')"
+                )
+        return self._joins
+
+    def _resolve_joins(self, schemas: dict[str, _TableSchema]) -> tuple[Join, ...]:
+        """Check each join against the tables that exist, in the order given.
+
+        A table is in a query once, so there are no self-joins. Each join
+        compares one column of its own table with one column of a table
+        already in the query, and the two share a type.
+        """
+        in_query = [self._table]
+        joins: list[Join] = []
+        for kind, table, on in self._validate_joins_shape():
+            if table not in schemas:
+                raise ValueError(f"Unknown table: {table}")
+            if table in in_query:
+                raise ValueError(f"Table is already in the query: {table}")
+            first, second = (name.partition(".")[0] for name in on)
+            if first == table and second in in_query:
+                inner_col, outer_col = on
+            elif second == table and first in in_query:
+                outer_col, inner_col = on
+            else:
+                raise ValueError(
+                    f"on must compare a column of {table} with a column of "
+                    f"a table already in the query, each named table.column: "
+                    f"{on[0]} = {on[1]}"
+                )
+            types: list[str] = []
+            for name in (outer_col, inner_col):
+                owner, _, col = name.partition(".")
+                if col not in schemas[owner].columns:
+                    raise ValueError(f"Unknown column: {name}")
+                types.append(schemas[owner].columns[col].col_type.name)
+            if types[0] != types[1]:
+                raise TypeError(
+                    f"Join columns differ in type: {outer_col} is {types[0]} "
+                    f"and {inner_col} is {types[1]}"
+                )
+            joins.append(
+                Join(
+                    kind,
+                    self._db.data_dir / f"{table}.csv",
+                    table,
+                    schemas[table].columns,
+                    outer_col,
+                    inner_col,
+                )
+            )
+            in_query.append(table)
+        return tuple(joins)
+
+    def _require_qualified(self) -> None:
+        """In a join every column is named table.column, since two tables
+        can share a column name."""
+        if not self._joins:
+            return
+        names = (
+            *(self._select or ()),
+            *(col for col, _, _ in self._filters),
+            *(col for col, _, _ in self._order_by),
+        )
+        for name in names:
+            if isinstance(name, str) and name != "*" and "." not in name:
+                raise ValueError(
+                    f"Unknown column: {name}; in a join, name each column "
+                    f"as table.column"
+                )
+
     def _resolve_catalog(self) -> tuple[dict[str, _TableSchema], _TableSchema]:
         """Every table's schema, and this query's. A write needs the others
-        to check its foreign keys."""
+        to check its foreign keys, and a join needs the tables it adds."""
         schemas = self._db._load_schemas()
         if self._table not in schemas:
             raise ValueError(f"Unknown table: {self._table}")
@@ -581,7 +694,11 @@ class Query:
         if self._table in SYSTEM_TABLES:
             raise ValueError(f"Cannot modify {self._table} directly")
 
-    def _require_no_read_clauses(self, method: str) -> None:
+    def _require_no_read_clauses(self, method: str, *, joins: bool = False) -> None:
+        """Refuse the clauses a write or a count has no use for. A count
+        passes joins=True, since it can count joined rows."""
+        if self._joins and not joins:
+            raise ValueError(f"{method}() cannot be used with .join(...)")
         if self._select is not None:
             raise ValueError(f"{method}() cannot be used with .select(...)")
         if self._order_by:
@@ -613,10 +730,13 @@ class Query:
     def _plan_read(
         self, method: str, *, limit_override: int | None = None
     ) -> PlanNode:
-        schema = self._resolve()
-        selected = self._resolve_select(schema.columns, method)
-        filters = self._validate_filters(schema.columns)
-        order_terms = self._validate_order_by(schema.columns)
+        schemas, schema = self._resolve_catalog()
+        joins = self._resolve_joins(schemas)
+        self._require_qualified()
+        columns = joined_columns(self._table, schema.columns, joins)
+        selected = self._resolve_select(columns, method)
+        filters = self._validate_filters(columns)
+        order_terms = self._validate_order_by(columns)
         limit_val = self._validate_bound("limit", self._limit)
         offset_val = self._validate_bound("offset", self._offset)
         if limit_override is not None:
@@ -634,17 +754,22 @@ class Query:
             order_by=order_terms,
             offset=offset_val,
             limit=limit_val,
+            joins=joins,
         )
 
     def _plan_count(self, method: str) -> PlanNode:
-        self._require_no_read_clauses(method)
-        schema = self._resolve()
-        filters = self._validate_filters(schema.columns)
+        self._require_no_read_clauses(method, joins=True)
+        schemas, schema = self._resolve_catalog()
+        joins = self._resolve_joins(schemas)
+        self._require_qualified()
+        columns = joined_columns(self._table, schema.columns, joins)
+        filters = self._validate_filters(columns)
         return build_count_plan(
             path=self._table_path(),
             table=self._table,
             columns=schema.columns,
             filters=filters,
+            joins=joins,
         )
 
     def insert(self, /, **values: Any) -> Row:

@@ -101,8 +101,8 @@ A read can join tables, and a join is an inner join unless it says `left`:
           "where": [["loans.id", "is", null]]}}
 ```
 
-`joins.json` is ahead of bidbms: it runs on SQLite and PostgreSQL today, and
-bidbms answers "not built" until it has `join`.
+A case can be ahead of bidbms. It runs on SQLite and PostgreSQL, and bidbms
+answers "not built" until it has the feature the case needs.
 
 ## How it's put together
 
@@ -132,5 +132,4 @@ To add:
 ## Not here yet
 
 MySQL, real data sets, and timing, which [bench/](../bench/README.md) does.
-Random cases have one table, so they make no foreign keys and no joins, and
-the SQL bidbms prints for a join is not run yet.
+Random cases have one table, so they make no foreign keys and no joins.

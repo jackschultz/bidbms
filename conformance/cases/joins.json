@@ -24,6 +24,77 @@
     "books": [[1, "Emma", 1], [2, "Dune", 2], [3, "Persuasion", 1], [4, "Stoner", 9]]},
    "steps": [
     {"read": {"table": "books", "joins": [{"table": "authors", "on": ["authors.id", "books.author_id"]}],
-              "select": ["books.title"], "where": [["authors.name", "=", "Jane Austen"]]}}]}
+              "select": ["books.title"], "where": [["authors.name", "=", "Jane Austen"]]}}]},
+  {"name": "left_join_keeps_a_row_with_no_match",
+   "about": "Stoner's author is not in authors. A left join keeps Stoner, with NULL for the name.",
+   "rows": {"authors": [[1, "Jane Austen"], [2, "Frank Herbert"], [3, "Toni Morrison"]], "books": [[1, "Emma", 1], [2, "Dune", 2], [3, "Persuasion", 1], [4, "Stoner", 9]]},
+   "steps": [
+    {"read": {"table": "books", "joins": [{"table": "authors", "on": ["books.author_id", "authors.id"], "kind": "left"}], "select": ["books.title", "authors.name"], "order_by": [["books.id"], ["authors.id"]]}}]},
+  {"name": "left_join_from_the_other_table",
+   "about": "Toni Morrison has no book here and is kept. Stoner, with no author, is not.",
+   "rows": {"authors": [[1, "Jane Austen"], [2, "Frank Herbert"], [3, "Toni Morrison"]], "books": [[1, "Emma", 1], [2, "Dune", 2], [3, "Persuasion", 1], [4, "Stoner", 9]]},
+   "steps": [
+    {"read": {"table": "authors", "joins": [{"table": "books", "on": ["authors.id", "books.author_id"], "kind": "left"}], "select": ["authors.name", "books.title"], "order_by": [["authors.id"], ["books.id"]]}}]},
+  {"name": "left_join_then_is_null_finds_rows_with_no_match",
+   "rows": {"authors": [[1, "Jane Austen"], [2, "Frank Herbert"], [3, "Toni Morrison"]], "books": [[1, "Emma", 1], [2, "Dune", 2], [3, "Persuasion", 1], [4, "Stoner", 9]]},
+   "steps": [
+    {"read": {"table": "authors", "joins": [{"table": "books", "on": ["authors.id", "books.author_id"], "kind": "left"}], "select": ["authors.name"], "where": [["books.id", "is", null]]}}]},
+  {"name": "left_join_then_is_not_null_is_an_inner_join",
+   "rows": {"authors": [[1, "Jane Austen"], [2, "Frank Herbert"], [3, "Toni Morrison"]], "books": [[1, "Emma", 1], [2, "Dune", 2], [3, "Persuasion", 1], [4, "Stoner", 9]]},
+   "steps": [
+    {"read": {"table": "books", "joins": [{"table": "authors", "on": ["books.author_id", "authors.id"], "kind": "left"}], "select": ["books.title", "authors.name"], "where": [["authors.id", "is not", null]]}}]},
+  {"name": "left_join_then_a_filter_on_the_joined_table",
+   "about": "The filter runs after the join, and NULL equals nothing, so Stoner goes.",
+   "rows": {"authors": [[1, "Jane Austen"], [2, "Frank Herbert"], [3, "Toni Morrison"]], "books": [[1, "Emma", 1], [2, "Dune", 2], [3, "Persuasion", 1], [4, "Stoner", 9]]},
+   "steps": [
+    {"read": {"table": "books", "joins": [{"table": "authors", "on": ["books.author_id", "authors.id"], "kind": "left"}], "select": ["books.title"], "where": [["authors.name", "=", "Jane Austen"]]}}]},
+  {"name": "left_join_then_not_equals_drops_the_unmatched_row",
+   "about": "Only Dune. Stoner's author name is NULL, and NULL != 'Jane Austen' is not true.",
+   "rows": {"authors": [[1, "Jane Austen"], [2, "Frank Herbert"], [3, "Toni Morrison"]], "books": [[1, "Emma", 1], [2, "Dune", 2], [3, "Persuasion", 1], [4, "Stoner", 9]]},
+   "steps": [
+    {"read": {"table": "books", "joins": [{"table": "authors", "on": ["books.author_id", "authors.id"], "kind": "left"}], "select": ["books.title"], "where": [["authors.name", "!=", "Jane Austen"]]}}]},
+  {"name": "left_join_then_is_distinct_from_keeps_the_unmatched_row",
+   "rows": {"authors": [[1, "Jane Austen"], [2, "Frank Herbert"], [3, "Toni Morrison"]], "books": [[1, "Emma", 1], [2, "Dune", 2], [3, "Persuasion", 1], [4, "Stoner", 9]]},
+   "steps": [
+    {"read": {"table": "books", "joins": [{"table": "authors", "on": ["books.author_id", "authors.id"], "kind": "left"}], "select": ["books.title"], "where": [["authors.name", "is distinct from", "Jane Austen"]]}}]},
+  {"name": "left_join_sorts_its_nulls",
+   "rows": {"authors": [[1, "Jane Austen"], [2, "Frank Herbert"], [3, "Toni Morrison"]], "books": [[1, "Emma", 1], [2, "Dune", 2], [3, "Persuasion", 1], [4, "Stoner", 9]]},
+   "steps": [
+    {"read": {"table": "books", "joins": [{"table": "authors", "on": ["books.author_id", "authors.id"], "kind": "left"}], "select": ["books.title", "authors.name"], "order_by": [["authors.name", "asc", "first"], ["books.id"], ["authors.id"]]}},
+    {"read": {"table": "books", "joins": [{"table": "authors", "on": ["books.author_id", "authors.id"], "kind": "left"}], "select": ["books.title", "authors.name"], "order_by": [["authors.name", "desc", "last"], ["books.id"], ["authors.id"]]}}]},
+  {"name": "left_join_with_a_limit",
+   "rows": {"authors": [[1, "Jane Austen"], [2, "Frank Herbert"], [3, "Toni Morrison"]], "books": [[1, "Emma", 1], [2, "Dune", 2], [3, "Persuasion", 1], [4, "Stoner", 9]]},
+   "steps": [
+    {"read": {"table": "authors", "joins": [{"table": "books", "on": ["authors.id", "books.author_id"], "kind": "left"}], "select": ["authors.name", "books.title"], "order_by": [["authors.id", "desc"], ["books.id"]], "limit": 2}}]},
+  {"name": "null_join_columns_match_nothing",
+   "about": "Both tables hold a NULL code. NULL equals nothing, not even another NULL, so those two rows are no pair.",
+   "tables": [
+    {"name": "shelves", "primary_key": ["id"], "columns": [{"name": "id", "type": "int"}, {"name": "code", "type": "text", "nullable": true}]},
+    {"name": "boxes", "primary_key": ["id"], "columns": [{"name": "id", "type": "int"}, {"name": "code", "type": "text", "nullable": true}]}],
+   "rows": {"shelves": [[1, "a"], [2, null], [3, "c"]], "boxes": [[1, "a"], [2, null], [3, "a"]]},
+   "steps": [
+    {"read": {"table": "shelves", "joins": [{"table": "boxes", "on": ["shelves.code", "boxes.code"]}], "select": ["shelves.id", "boxes.id"], "order_by": [["shelves.id"], ["boxes.id"]]}},
+    {"read": {"table": "shelves", "joins": [{"table": "boxes", "on": ["boxes.code", "shelves.code"], "kind": "left"}], "select": ["shelves.id", "boxes.id"], "order_by": [["shelves.id"], ["boxes.id"]]}},
+    {"read": {"table": "shelves", "joins": [{"table": "boxes", "on": ["shelves.code", "boxes.code"], "kind": "left"}], "select": ["shelves.id"], "where": [["boxes.id", "is", null]]}},
+    {"read": {"table": "shelves", "joins": [{"table": "boxes", "on": ["shelves.code", "boxes.code"], "kind": "full"}], "select": ["shelves.id", "boxes.id"], "order_by": [["shelves.id"], ["boxes.id"]]}}]},
+  {"name": "full_join_reconciles_both_sides",
+   "about": "Books catalog vs. shelf scan: matched rows, catalog-only (missing from shelf), and shelf-only (never cataloged).",
+   "tables": [
+    {"name": "catalog", "primary_key": ["id"], "columns": [{"name": "id", "type": "int"}, {"name": "isbn", "type": "text"}, {"name": "title", "type": "text"}]},
+    {"name": "shelf_scan", "primary_key": ["id"], "columns": [{"name": "id", "type": "int"}, {"name": "isbn", "type": "text"}, {"name": "shelf", "type": "text"}]}],
+   "rows": {
+    "catalog": [[1, "978-0-1", "Lonesome Dove"], [2, "978-0-2", "Catch-22"], [3, "978-0-3", "The Unconsoled"]],
+    "shelf_scan": [[1, "978-0-1", "A1"], [2, "978-0-3", "B2"], [3, "978-0-9", "C4"]]},
+   "steps": [
+    {"read": {"table": "catalog", "joins": [{"table": "shelf_scan", "on": ["catalog.isbn", "shelf_scan.isbn"], "kind": "full"}], "select": ["catalog.title", "shelf_scan.isbn", "shelf_scan.shelf"], "order_by": [["catalog.id"], ["shelf_scan.id"]]}},
+    {"read": {"table": "catalog", "joins": [{"table": "shelf_scan", "on": ["catalog.isbn", "shelf_scan.isbn"], "kind": "full"}], "select": ["catalog.title", "shelf_scan.isbn"], "where": [["catalog.id", "is", null]]}}]},
+  {"name": "full_join_with_empty_side",
+   "tables": [
+    {"name": "left_t", "primary_key": ["id"], "columns": [{"name": "id", "type": "int"}, {"name": "name", "type": "text"}]},
+    {"name": "right_t", "primary_key": ["id"], "columns": [{"name": "id", "type": "int"}, {"name": "label", "type": "text"}]}],
+   "rows": {"left_t": [], "right_t": [[1, "alpha"], [2, "beta"]]},
+   "steps": [
+    {"read": {"table": "left_t", "joins": [{"table": "right_t", "on": ["left_t.id", "right_t.id"], "kind": "full"}], "select": ["left_t.name", "right_t.label"], "order_by": [["left_t.id"], ["right_t.id"]]}},
+    {"read": {"table": "right_t", "joins": [{"table": "left_t", "on": ["right_t.id", "left_t.id"], "kind": "full"}], "select": ["right_t.label", "left_t.name"], "order_by": [["right_t.id"], ["left_t.id"]]}}]}
  ]
 }

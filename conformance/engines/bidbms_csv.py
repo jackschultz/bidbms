@@ -47,6 +47,7 @@ STEP_METHODS = {
     "limit": "limit",
     "join": "join",
     "join.left": "left_join",
+    "join.full": "full_join",
 }
 OPERATOR_FEATURES = {
     "=": "where",
@@ -158,7 +159,11 @@ class Bidbms(Engine):
     def _read(self, step: Read) -> Any:
         query = self.db.table(step.table)
         for join in step.joins:
-            add = query.left_join if join.kind == "left" else query.join
+            add = {
+                "inner": query.join,
+                "left": query.left_join,
+                "full": query.full_join,
+            }[join.kind]
             query = add(join.table, on=join.on)
         for column, op, value in step.where:
             query = query.where(

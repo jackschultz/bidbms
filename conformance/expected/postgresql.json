@@ -425,6 +425,107 @@
     }
    ]
   },
+  "an_inner_join_after_a_left_join": {
+   "digest": "46913e72724d9395",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "books.title",
+       "friends.name"
+      ],
+      "rows": [
+       [
+        "Lonesome Dove",
+        "Kazuo Ishiguro"
+       ],
+       [
+        "My Struggle: Book 1",
+        "Kazuo Ishiguro"
+       ],
+       [
+        "Kafka on the Shore",
+        "Paul Beatty"
+       ],
+       [
+        "Catch-22",
+        "Paul Beatty"
+       ]
+      ],
+      "types": [
+       "text",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "books_never_lent": {
+   "digest": "77882e80340f3a20",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "books.title"
+      ],
+      "rows": [
+       [
+        "The Unconsoled"
+       ]
+      ],
+      "types": [
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "books_their_loans_and_who_has_them": {
+   "digest": "03369aee2e65c655",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "books.title",
+       "loans.lent_at",
+       "friends.name"
+      ],
+      "rows": [
+       [
+        "Lonesome Dove",
+        "2026-10-02",
+        "Kazuo Ishiguro"
+       ],
+       [
+        "My Struggle: Book 1",
+        "2026-11-24",
+        "Kazuo Ishiguro"
+       ],
+       [
+        "Kafka on the Shore",
+        "2026-11-28",
+        "Paul Beatty"
+       ],
+       [
+        "Catch-22",
+        "2026-11-20",
+        "Paul Beatty"
+       ],
+       [
+        "The Unconsoled",
+        null,
+        null
+       ]
+      ],
+      "types": [
+       "text",
+       "date",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
   "bool_filters_and_sorts": {
    "digest": "b106aa94215515ba",
    "outcomes": [
@@ -1264,6 +1365,37 @@
     }
    ]
   },
+  "every_loan_of_one_friend": {
+   "digest": "018c433003423e3e",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "books.title",
+       "loans.lent_at",
+       "loans.returned_at"
+      ],
+      "rows": [
+       [
+        "Lonesome Dove",
+        "2026-10-02",
+        "2026-10-20"
+       ],
+       [
+        "My Struggle: Book 1",
+        "2026-11-24",
+        null
+       ]
+      ],
+      "types": [
+       "text",
+       "date",
+       "date"
+      ]
+     }
+    }
+   ]
+  },
   "float_keeps_its_value": {
    "digest": "b57e9cf0cde5f38d",
    "outcomes": [
@@ -1383,6 +1515,180 @@
       "types": [
        "int",
        "float"
+      ]
+     }
+    }
+   ]
+  },
+  "friends_and_their_loans": {
+   "digest": "32efd1bb52d89be4",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "friends.name",
+       "loans.id",
+       "loans.lent_at"
+      ],
+      "rows": [
+       [
+        "Paul Beatty",
+        2,
+        "2026-11-20"
+       ],
+       [
+        "Paul Beatty",
+        4,
+        "2026-11-28"
+       ],
+       [
+        "Kazuo Ishiguro",
+        1,
+        "2026-10-02"
+       ],
+       [
+        "Kazuo Ishiguro",
+        3,
+        "2026-11-24"
+       ],
+       [
+        "Haruki Murakami",
+        null,
+        null
+       ]
+      ],
+      "types": [
+       "text",
+       "int",
+       "date"
+      ]
+     }
+    }
+   ]
+  },
+  "friends_with_no_loan": {
+   "digest": "a2068902f1b5016c",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "friends.name"
+      ],
+      "rows": [
+       [
+        "Haruki Murakami"
+       ]
+      ],
+      "types": [
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "full_join_reconciles_both_sides": {
+   "digest": "5d0396ecc8d51087",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "catalog.title",
+       "shelf_scan.isbn",
+       "shelf_scan.shelf"
+      ],
+      "rows": [
+       [
+        "Lonesome Dove",
+        "978-0-1",
+        "A1"
+       ],
+       [
+        "Catch-22",
+        null,
+        null
+       ],
+       [
+        "The Unconsoled",
+        "978-0-3",
+        "B2"
+       ],
+       [
+        null,
+        "978-0-9",
+        "C4"
+       ]
+      ],
+      "types": [
+       "text",
+       "text",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "catalog.title",
+       "shelf_scan.isbn"
+      ],
+      "rows": [
+       [
+        null,
+        "978-0-9"
+       ]
+      ],
+      "types": [
+       "text",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "full_join_with_empty_side": {
+   "digest": "c2844a2288d5866a",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "left_t.name",
+       "right_t.label"
+      ],
+      "rows": [
+       [
+        null,
+        "alpha"
+       ],
+       [
+        null,
+        "beta"
+       ]
+      ],
+      "types": [
+       "text",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "right_t.label",
+       "left_t.name"
+      ],
+      "rows": [
+       [
+        "alpha",
+        null
+       ],
+       [
+        "beta",
+        null
+       ]
+      ],
+      "types": [
+       "text",
+       "text"
       ]
      }
     }
@@ -2685,6 +2991,285 @@
     }
    ]
   },
+  "left_join_from_the_other_table": {
+   "digest": "ba6da4b5c7c0ca7f",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "authors.name",
+       "books.title"
+      ],
+      "rows": [
+       [
+        "Jane Austen",
+        "Emma"
+       ],
+       [
+        "Jane Austen",
+        "Persuasion"
+       ],
+       [
+        "Frank Herbert",
+        "Dune"
+       ],
+       [
+        "Toni Morrison",
+        null
+       ]
+      ],
+      "types": [
+       "text",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "left_join_keeps_a_row_with_no_match": {
+   "digest": "aa41d100b209c3d0",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "books.title",
+       "authors.name"
+      ],
+      "rows": [
+       [
+        "Emma",
+        "Jane Austen"
+       ],
+       [
+        "Dune",
+        "Frank Herbert"
+       ],
+       [
+        "Persuasion",
+        "Jane Austen"
+       ],
+       [
+        "Stoner",
+        null
+       ]
+      ],
+      "types": [
+       "text",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "left_join_sorts_its_nulls": {
+   "digest": "8a6f6e1f71135c6b",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "books.title",
+       "authors.name"
+      ],
+      "rows": [
+       [
+        "Stoner",
+        null
+       ],
+       [
+        "Dune",
+        "Frank Herbert"
+       ],
+       [
+        "Emma",
+        "Jane Austen"
+       ],
+       [
+        "Persuasion",
+        "Jane Austen"
+       ]
+      ],
+      "types": [
+       "text",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "books.title",
+       "authors.name"
+      ],
+      "rows": [
+       [
+        "Emma",
+        "Jane Austen"
+       ],
+       [
+        "Persuasion",
+        "Jane Austen"
+       ],
+       [
+        "Dune",
+        "Frank Herbert"
+       ],
+       [
+        "Stoner",
+        null
+       ]
+      ],
+      "types": [
+       "text",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "left_join_then_a_filter_on_the_joined_table": {
+   "digest": "da7c0ea1622d111e",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "books.title"
+      ],
+      "rows": [
+       [
+        "Emma"
+       ],
+       [
+        "Persuasion"
+       ]
+      ],
+      "types": [
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "left_join_then_is_distinct_from_keeps_the_unmatched_row": {
+   "digest": "d20ee279cd6adf1d",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "books.title"
+      ],
+      "rows": [
+       [
+        "Dune"
+       ],
+       [
+        "Stoner"
+       ]
+      ],
+      "types": [
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "left_join_then_is_not_null_is_an_inner_join": {
+   "digest": "010bc42d3fc08b52",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "books.title",
+       "authors.name"
+      ],
+      "rows": [
+       [
+        "Emma",
+        "Jane Austen"
+       ],
+       [
+        "Dune",
+        "Frank Herbert"
+       ],
+       [
+        "Persuasion",
+        "Jane Austen"
+       ]
+      ],
+      "types": [
+       "text",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "left_join_then_is_null_finds_rows_with_no_match": {
+   "digest": "fc8a4c09565038a6",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "authors.name"
+      ],
+      "rows": [
+       [
+        "Toni Morrison"
+       ]
+      ],
+      "types": [
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "left_join_then_not_equals_drops_the_unmatched_row": {
+   "digest": "27654f98f124cb4a",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "books.title"
+      ],
+      "rows": [
+       [
+        "Dune"
+       ]
+      ],
+      "types": [
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "left_join_with_a_limit": {
+   "digest": "1b0a2abcd83b67c9",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "authors.name",
+       "books.title"
+      ],
+      "rows": [
+       [
+        "Toni Morrison",
+        null
+       ],
+       [
+        "Frank Herbert",
+        "Dune"
+       ]
+      ],
+      "types": [
+       "text",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
   "like_has_no_escape_character": {
    "digest": "eb64bc7dd93cfc28",
    "outcomes": [
@@ -3301,6 +3886,115 @@
        "text",
        "date",
        "text"
+      ]
+     }
+    }
+   ]
+  },
+  "null_join_columns_match_nothing": {
+   "digest": "03f32715c898363b",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "shelves.id",
+       "boxes.id"
+      ],
+      "rows": [
+       [
+        1,
+        1
+       ],
+       [
+        1,
+        3
+       ]
+      ],
+      "types": [
+       "int",
+       "int"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "shelves.id",
+       "boxes.id"
+      ],
+      "rows": [
+       [
+        1,
+        1
+       ],
+       [
+        1,
+        3
+       ],
+       [
+        2,
+        null
+       ],
+       [
+        3,
+        null
+       ]
+      ],
+      "types": [
+       "int",
+       "int"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "shelves.id"
+      ],
+      "rows": [
+       [
+        3
+       ],
+       [
+        2
+       ]
+      ],
+      "types": [
+       "int"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "shelves.id",
+       "boxes.id"
+      ],
+      "rows": [
+       [
+        1,
+        1
+       ],
+       [
+        1,
+        3
+       ],
+       [
+        2,
+        null
+       ],
+       [
+        3,
+        null
+       ],
+       [
+        null,
+        2
+       ]
+      ],
+      "types": [
+       "int",
+       "int"
       ]
      }
     }
@@ -5576,6 +6270,42 @@
     }
    ]
   },
+  "who_has_which_book": {
+   "digest": "c1ac05fc58c740df",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "books.title",
+       "friends.name",
+       "loans.lent_at"
+      ],
+      "rows": [
+       [
+        "Catch-22",
+        "Paul Beatty",
+        "2026-11-20"
+       ],
+       [
+        "My Struggle: Book 1",
+        "Kazuo Ishiguro",
+        "2026-11-24"
+       ],
+       [
+        "Kafka on the Shore",
+        "Paul Beatty",
+        "2026-11-28"
+       ]
+      ],
+      "types": [
+       "text",
+       "text",
+       "date"
+      ]
+     }
+    }
+   ]
+  },
   "write_the_same_id_to_a_friend_with_loans": {
    "digest": "be00e89d5b3b577e",
    "outcomes": [
@@ -5612,5 +6342,5 @@
   }
  },
  "engine": "postgresql",
- "version": "18.7"
+ "version": "18.6"
 }

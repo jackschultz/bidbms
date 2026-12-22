@@ -158,7 +158,7 @@ class TestFixedCases(unittest.TestCase):
         self.assertEqual(
             (verdict.result, verdict.detail), ("not built", "type.decimal")
         )
-        ahead = ("joins", "foreign_keys")
+        ahead = ("joins", "foreign_keys", "library")
         for case in (c for c in CASES if c.area in ahead):
             self.assertEqual(self.verdicts["sqlite", case.name].result, "same")
             built = case.needs() <= self.bidbms.features()
@@ -270,6 +270,11 @@ class IgnoresForeignKeys(Sqlite):
         return sqlite3.connect(":memory:", isolation_level=None)
 
 
+class LeftJoinsAsInner(Sqlite):
+    def execute(self, sql, params=()):
+        return super().execute(sql.replace(" LEFT JOIN ", " JOIN "), params)
+
+
 class TestTheSuiteCatchesAWrongEngine(unittest.TestCase):
     """An engine that answers wrong has to fail, or the suite proves nothing."""
 
@@ -294,6 +299,7 @@ class TestTheSuiteCatchesAWrongEngine(unittest.TestCase):
         by_area = {c.name: c.area for c in CASES}
         wrong = {
             IgnoresForeignKeys: {"foreign_keys"},
+            LeftJoinsAsInner: {"joins", "library"},
         }
         for kind, areas in wrong.items():
             engine = kind()

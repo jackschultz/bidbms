@@ -42,9 +42,9 @@ from . import Engine, Unavailable
 STEPS = ("insert", "insert_many", "update", "delete", "read", "count")
 QUERY = ("where", "where.in", "where.distinct", "order_by", "order_by.nulls")
 SQL_FEATURES = frozenset(
-    (*STEPS, *QUERY, "limit", "join", "join.left", "null", "foreign_key")
+    (*STEPS, *QUERY, "limit", "join", "join.left", "join.full", "null", "foreign_key")
 )
-JOIN_WORDS = {"inner": "JOIN", "left": "LEFT JOIN"}
+JOIN_WORDS = {"inner": "JOIN", "left": "LEFT JOIN", "full": "FULL OUTER JOIN"}
 
 
 def q(name: str) -> str:

@@ -343,7 +343,7 @@ class Delete(Step):
         return cls(table, _filters_from(tables, table, raw.get("where", [])))
 
 
-JOIN_KINDS = ("inner", "left")
+JOIN_KINDS = ("inner", "left", "full")
 
 
 @dataclass(frozen=True)
@@ -402,6 +402,8 @@ class Read(Step):
         if any(j.kind == "left" for j in self.joins):
             # a row with no match answers with NULLs
             needs.update(("join.left", "null"))
+        if any(j.kind == "full" for j in self.joins):
+            needs.update(("join.full", "null"))
         return needs
 
     def columns(self, tables: Tables) -> tuple[str, ...]:
