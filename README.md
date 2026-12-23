@@ -1,31 +1,34 @@
-# bidbms
+# bidbms-python
 
-`bidbms` (Bigish Database Management System) is a database management system built step by step in Python for the databases series on [bigishdata.com](https://bigishdata.com). It is written for learning how databases work, not for storing real data.
+A database written in Python, to learn how databases work. It's built one video at a time in the databases series on [bigishdata.com](https://bigishdata.com), and every video's code is here as it was in that video.
 
-Requires Python 3.13 or newer, using only the standard library.
+It needs Python 3.13 or newer, and nothing else. It's for reading and changing, not for storing real data.
 
-## Posts
+## The videos
 
-`main` tracks the newest post in the series. Check out a post's tag (`git checkout <tag>`) to see the code as that post left it.
+A tag is the code as a video leaves it, and has the video's number. `git checkout 07-query-execution-pipeline` goes to one, and `git switch main` comes back. To see what a video changed, compare it with the one before: `git diff 06-boring-ids-and-sequences 07-query-execution-pipeline`.
 
-| Post | Tag | What it adds |
-|---|---|---|
-| [What is a database?](https://bigishdata.com/2026/11/what-is-a-database/) | `what-is-a-database` | CSV tables, `_structure.csv`, typed inserts, and sequential-scan reads |
-| [Updates and deletes](https://bigishdata.com/2026/12/updates-and-deletes/) | `updates-and-deletes` | `update`, `delete`, `update_all`, `delete_all`, `insert_many`, temp-file rewrite with `os.replace`, and 1M-row benchmark |
-| [Building a Query Builder in Python (Query Objects, Lazy Validation & .sql())](https://www.youtube.com/watch?v=BNIsLAXtxZM) | `query-builders` | Immutable `Query` from `db.table(name)` for every read and write, required `select()`, validation deferred to terminal calls, and `Query.sql()` |
-| [Uniqueness and Primary Keys: How Databases Tell Rows Apart](https://www.youtube.com/watch?v=rNRBXfsFEKg) | `what-is-a-primary-key` | Required `primary_key`, `unique` rules, `_keys.csv`, `IntegrityError` on every insert and update, updatable key columns, and the 1M-row uniqueness-scan benchmark |
-| [How Auto-Increment IDs Work (and Building Database Sequences From Scratch)](https://www.youtube.com/watch?v=DORlyRXJVN4) | `boring-ids-and-sequences` | Standalone `Sequence` class (`next`, `current`, `set`), `_sequences.csv` (`name,last_value,is_called`), column `defaults` in `_structure.csv`, sequenced-PK uniqueness safeguard, zero burned IDs on failed writes, and single-scan taken-ID skipping |
-| [How a Database Executes a Query](https://www.youtube.com/watch?v=BB13SBSUTt4) | `query-execution-pipeline` | Iterator-model execution engine in `bidbms/executor.py` (`PlanNode`, `Scan`, `Filter`, `Sort`, `Offset`, `Limit`, `Project`, `Count`, `Analyze`, 10-operator `OPERATORS`), `.order_by()`, `.limit()`, `.offset()`, `.first()`, `.count()`, `.explain(analyze=True)`, and 1M-row execution benchmarks |
-| [Building a Strict Database Type System in Python](https://www.youtube.com/watch?v=WHWrpGGfU1Q) | `data-types` | Strict scalar type registry in `bidbms/types.py` (`ColumnType`, `TYPES`) with seven types (`int`, `text`, `bool`, `float`, `decimal`, `date`, `instant`), CSV boundary validation/parsing/sorting, `_sequences.is_called` upgraded to `bool`, and `books` schema migration (`hardcover`, `rating`, `acquired_on`, `added_at`) |
-| [Adding NULL to Our Python Database](https://www.youtube.com/watch?v=nm5THnsSIcE) | `null-values` | `Column(type, nullable=..., default=...)` specs (`NOT NULL` by default), PostgreSQL-style CSV quoting (`csv.QUOTE_NOTNULL`, empty cell = `NULL`, `""` = empty string), three-valued filter comparisons (`is`, `is not`, `is distinct from`, `is not distinct from`), `NULLS LAST` sorting in both directions, nullable `UNIQUE` keys with non-nullable `PRIMARY KEY`, and `Query.copy_from_csv()` |
-| [Adding Foreign Keys to Our Python Database](https://www.youtube.com/watch?v=jgXEuW6DgpI) | `foreign-keys` | `foreign_keys=` in `create_table`, `ref_table`/`ref_column` columns in `_keys.csv`, referencing-side checks (`insert`, `insert_many`, `update`, `update_all`), referenced-side `RESTRICT` checks (`delete`, `delete_all`, key `update`), and three-table `library-app` (`books`, `friends`, `loans`) |
-| [Building SQL Joins From Scratch in Python](https://www.youtube.com/watch?v=7TuQA2O3kS4) | `joins` | `.join()`, `.left_join()` and `.full_join()` with `on=`, a `NestedLoopJoin` node that reads the second table again for each row of the first (`loops` in `explain(analyze=True)`), `table.column` names in a joined query and its rows, and lists of loans with their books and friends in `library-app` |
+| # | Video | Tag | What it adds |
+|---|---|---|---|
+| 1 | [Is a CSV file a database?](https://www.youtube.com/watch?v=aVkDcTHqw9k) | `01-what-is-a-database` | Tables as CSV files, a `_structure.csv` that says what each column holds, inserts that check it, and reads that go through every row |
+| 2 | [Updates, deletes, and why databases don't use CSVs](https://www.youtube.com/watch?v=9sCSidH9TrI) | `02-updates-and-deletes` | `update` and `delete`, which write the whole file again and swap it in, and a benchmark on a million rows |
+| 3 | [How apps talk to databases (drivers, query builders, ORMs & SQL)](https://www.youtube.com/watch?v=gNsodtuk1hg) | No new code | The ways an app can ask for rows, and why ours is a query builder |
+| 4 | [Building a Query Builder in Python (Query Objects, Lazy Validation & .sql())](https://www.youtube.com/watch?v=BNIsLAXtxZM) | `04-query-builders` | `Query`, which every read and write starts from. Nothing runs until a call at the end, and `.sql()` prints it as SQL |
+| 5 | [Uniqueness and Primary Keys -- How Databases Tell Rows Apart](https://www.youtube.com/watch?v=rNRBXfsFEKg) | `05-what-is-a-primary-key` | A primary key in every table, `unique` keys, and an `IntegrityError` for a row that repeats one |
+| 6 | [Why Every Database Table Starts With id = 1, 2, 3 (Sequences Explained)](https://www.youtube.com/watch?v=DORlyRXJVN4) | `06-boring-ids-and-sequences` | `Sequence`, a counter that fills in a column by default |
+| 7 | [How a Database Executes a Query](https://www.youtube.com/watch?v=BB13SBSUTt4) | `07-query-execution-pipeline` | A query runs as a tree of nodes that pull 1 row at a time: `Scan`, `Filter`, `Sort`, `Limit` and `Project`. `explain()` shows the tree |
+| 8 | [Why Database Data Types Are So Messy](https://www.youtube.com/watch?v=WHWrpGGfU1Q) | `08-data-types` | 7 types, each with what it takes, how it's written to CSV and how it sorts |
+| 9 | [How NULL Works in a Database](https://www.youtube.com/watch?v=nm5THnsSIcE) | `09-null-values` | `NULL`, in columns that allow it, in comparisons, in sorting and in CSV files |
+| 10 | [What Is a Foreign Key?](https://www.youtube.com/watch?v=jgXEuW6DgpI) | `10-foreign-keys` | A column that has to point at a row of another table, checked from both sides |
+| 11 | [Building SQL Joins From Scratch in Python](https://www.youtube.com/watch?v=7TuQA2O3kS4) | `11-joins` | `join`, `left_join` and `full_join`, run by a `NestedLoopJoin` node |
+
+The first 11 are also tagged without a number, such as `joins`, since their videos link there.
 
 ## Quick start
 
 ```sh
-git clone https://github.com/jackschultz/bidbms.git
-cd bidbms/library-app
+git clone https://github.com/jackschultz/bidbms-python.git
+cd bidbms-python/library-app
 PYTHONPATH=.. python3 create.py
 PYTHONPATH=.. python3 query.py
 PYTHONPATH=.. python3 update.py
@@ -36,7 +39,7 @@ PYTHONPATH=.. python3 query.py
 
 `update.py` marks loan `#4` (*Kafka on the Shore*) returned and updates its rating to `4.75`, lends *Lonesome Dove* (`book_id=1`) to Mike (`friend_id=3`), deletes *The Unconsoled* (`id=12`, which has no loans), and demonstrates two foreign key refusals: inserting a loan for a missing `book_id=99` and deleting Sara (`id=1`) while loans still reference her. `item_numbers` stays at `last_value=12, is_called=true`: `current()` returns 12 and the next book left without an id gets 13, not the freed 12. To measure the query execution pipeline alongside inserts, uniqueness scans, updates, and deletes on a 1,000,000-row CSV table (in a temporary folder), run `PYTHONPATH=.. python3 benchmark.py`.
 
-`PYTHONPATH=..` lets Python import `bidbms` from the parent folder without installing a package. Running `create.py` a second time raises `ValueError: Table already exists: books`, and a `data/` folder made by an earlier post's code must be deleted before running `create.py`, since its system tables (`_structure.csv`, `_keys.csv`, `_sequences.csv`) don't match this version.
+`PYTHONPATH=..` lets Python import `bidbms` from the parent folder without installing a package. Running `create.py` a second time raises `ValueError: Table already exists: books`, and a `data/` folder made by an earlier video's code must be deleted before running `create.py`, since its system tables (`_structure.csv`, `_keys.csv`, `_sequences.csv`) don't match this version.
 
 ## Engine API
 
@@ -112,4 +115,4 @@ python3 -m unittest discover -s tests
 
 Pull requests are not accepted for this repository.
 
-Licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE) (`PolyForm-Noncommercial-1.0.0`).
+[MIT](LICENSE), for every tag here, the older ones too.
