@@ -101,6 +101,20 @@ A read can join tables, and a join is an inner join unless it says `left`:
           "where": [["loans.id", "is", null]]}}
 ```
 
+A read can group its rows. `aggregate` names each aggregate with a
+`[function, column]` pair, and `having` filters the groups by a group key
+column or an aggregate's name:
+
+```json
+{"read": {"table": "books", "group_by": ["author_id"],
+          "aggregate": {"book_count": ["count", "*"], "total_pages": ["sum", "pages"]},
+          "having": [["book_count", ">=", 2]]}}
+```
+
+A case needs every type its answers hold, not only its tables' types: `sum`
+of an `int` column answers a `decimal`, so SQLite, which has no decimal type,
+leaves that case out.
+
 A case can be ahead of bidbms. It runs on SQLite and PostgreSQL, and bidbms
 answers "not built" until it has the feature the case needs.
 

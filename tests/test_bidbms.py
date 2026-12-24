@@ -6,11 +6,12 @@ import tempfile
 import unittest
 from dataclasses import FrozenInstanceError
 from datetime import UTC, date, datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from pathlib import Path
 from unittest import mock
 
-from bidbms import BIDBMS, TYPES, Column, IntegrityError, executor
+from bidbms import BIDBMS, TYPES, Column, IntegrityError, executor, fn
+from bidbms.aggregates import divide_numeric
 from bidbms.types import ColumnDef
 
 
@@ -40,7 +41,8 @@ class TestBIDBMS(unittest.TestCase):
         self.assertEqual(
             repr(pending),
             "Query(_table='items', _joins=(), _filters=(('name', '=', 'bolt'),), "
-            "_select=('*',), _order_by=(), _limit=None, _offset=None)",
+            "_select=('*',), _order_by=(), _limit=None, _offset=None, "
+            "_group_by=(), _aggregates=(), _having=())",
         )
         self.assertEqual(
             pending.sql(),
@@ -683,7 +685,8 @@ class TestBIDBMS(unittest.TestCase):
         self.assertEqual(
             repr(bolts),
             "Query(_table='items', _joins=(), _filters=(('name', '=', 'bolt'),), "
-            "_select=None, _order_by=(), _limit=None, _offset=None)",
+            "_select=None, _order_by=(), _limit=None, _offset=None, "
+            "_group_by=(), _aggregates=(), _having=())",
         )
 
     def test_update_rewrites_matching_rows_and_preserves_order_and_mode(
@@ -932,12 +935,14 @@ class TestBIDBMS(unittest.TestCase):
         self.assertEqual(
             repr(names_only),
             "Query(_table='items', _joins=(), _filters=(('qty', '=', 25),), "
-            "_select=('name',), _order_by=(), _limit=None, _offset=None)",
+            "_select=('name',), _order_by=(), _limit=None, _offset=None, "
+            "_group_by=(), _aggregates=(), _having=())",
         )
         self.assertEqual(
             repr(all_cols),
             "Query(_table='items', _joins=(), _filters=(('qty', '=', 25),), "
-            "_select=('*',), _order_by=(), _limit=None, _offset=None)",
+            "_select=('*',), _order_by=(), _limit=None, _offset=None, "
+            "_group_by=(), _aggregates=(), _having=())",
         )
 
     def test_sql_formats_query_attributes_without_touching_disk(self) -> None:
@@ -1684,11 +1689,11 @@ class TestBIDBMS(unittest.TestCase):
         analyzed_cnt = items.where("qty", ">=", 15).explain(
             count=True, analyze=True
         )
-        self.assertIn("Aggregate (COUNT(*))  [rows=1,", analyzed_cnt)
+        self.assertIn("Aggregate (COUNT(*) AS count)  [rows=1,", analyzed_cnt)
         self.assertIn("Scan (table=items, columns=qty)  [rows=5,", analyzed_cnt)
 
         analyzed_cnt_all = items.explain(count=True, analyze=True)
-        self.assertIn("Aggregate (COUNT(*))  [rows=1,", analyzed_cnt_all)
+        self.assertIn("Aggregate (COUNT(*) AS count)  [rows=1,", analyzed_cnt_all)
         self.assertIn(
             "Scan (table=items, columns=(none))  [rows=5,", analyzed_cnt_all
         )
@@ -3190,7 +3195,8 @@ class TestJoins(unittest.TestCase):
             repr(pending.select("*")),
             "Query(_table='loans', _joins=(('inner', 'nope', "
             "('loans.x', 'nope.y')),), _filters=(), _select=('*',), "
-            "_order_by=(), _limit=None, _offset=None)",
+            "_order_by=(), _limit=None, _offset=None, "
+            "_group_by=(), _aggregates=(), _having=())",
         )
         self.assertFalse((Path(self._tmp.name) / "fresh").exists())
 
@@ -3387,6 +3393,465 @@ class TestJoins(unittest.TestCase):
                 {"shelves.id": None, "boxes.id": 2},
             ],
         )
+
+
+class TestGroupBy(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.db = BIDBMS(Path(self._tmp.name) / "data")
+        self.db.create_table(
+            "authors",
+            {"id": "int", "name": "text"},
+            primary_key="id",
+            unique=["name"],
+        )
+        self.db.create_table(
+            "books",
+            {"id": "int", "title": "text", "author_id": "int", "pages": "int"},
+            primary_key="id",
+            foreign_keys={"author_id": ("authors", "id")},
+        )
+        self.db.create_table(
+            "copies",
+            {"id": "int", "book_id": "int", "hardcover": "bool"},
+            primary_key="id",
+            foreign_keys={"book_id": ("books", "id")},
+        )
+        self.db.create_table(
+            "reads",
+            {
+                "id": "int",
+                "book_id": "int",
+                "status": "text",
+                "finished_at": Column("date", nullable=True),
+                "pages_read": "int",
+            },
+            primary_key="id",
+            foreign_keys={"book_id": ("books", "id")},
+        )
+        self.db.create_table(
+            "reviews",
+            {
+                "id": "int",
+                "book_id": "int",
+                "rating": Column("decimal", nullable=True),
+            },
+            primary_key="id",
+            foreign_keys={"book_id": ("books", "id")},
+        )
+        self.db.table("authors").insert_many(
+            [
+                {"id": 1, "name": "McMurtry"},
+                {"id": 2, "name": "Murakami"},
+                {"id": 3, "name": "Heller"},
+            ]
+        )
+        self.db.table("books").insert_many(
+            [
+                {"id": 1, "title": "Lonesome Dove", "author_id": 1, "pages": 840},
+                {"id": 2, "title": "Last Picture Show", "author_id": 1, "pages": 280},
+                {"id": 3, "title": "Wind-Up Bird", "author_id": 2, "pages": 600},
+                {"id": 4, "title": "Kafka", "author_id": 2, "pages": 460},
+                {"id": 5, "title": "Catch-22", "author_id": 3, "pages": 450},
+            ]
+        )
+        self.db.table("copies").insert_many(
+            [
+                {"id": 1, "book_id": 1, "hardcover": True},
+                {"id": 2, "book_id": 1, "hardcover": False},
+                {"id": 3, "book_id": 2, "hardcover": False},
+                {"id": 4, "book_id": 3, "hardcover": True},
+                {"id": 5, "book_id": 4, "hardcover": False},
+                {"id": 6, "book_id": 5, "hardcover": False},
+            ]
+        )
+        self.db.table("reads").insert_many(
+            [
+                {"id": 1, "book_id": 1, "status": "finished",
+                 "finished_at": date(2023, 6, 24), "pages_read": 840},
+                {"id": 2, "book_id": 1, "status": "finished",
+                 "finished_at": date(2025, 8, 2), "pages_read": 840},
+                {"id": 3, "book_id": 3, "status": "dnf",
+                 "finished_at": None, "pages_read": 210},
+                {"id": 4, "book_id": 4, "status": "dnf",
+                 "finished_at": None, "pages_read": 150},
+            ]
+        )
+        self.db.table("reviews").insert_many(
+            [
+                {"id": 1, "book_id": 1, "rating": Decimal("5.00")},
+                {"id": 2, "book_id": 3, "rating": None},
+                {"id": 3, "book_id": 4, "rating": Decimal("4.60")},
+            ]
+        )
+        self.books = self.db.table("books")
+        self.shelf_by_author = (
+            self.db.table("authors")
+            .join("books", on=("authors.id", "books.author_id"))
+            .join("copies", on=("books.id", "copies.book_id"))
+            .group_by("authors.id", "authors.name")
+            .aggregate(
+                distinct_books=fn.count_distinct("books.id"),
+                total_copies=fn.count("copies.id"),
+            )
+            .having("distinct_books", ">=", 2)
+            .order_by("total_copies", "desc")
+            .order_by("authors.name")
+            .select("authors.name", "distinct_books", "total_copies")
+        )
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_group_by_alone_returns_each_different_key_once(self) -> None:
+        keys = self.books.group_by("author_id").order_by("author_id").select("*")
+        self.assertEqual(
+            keys.all(), [{"author_id": 1}, {"author_id": 2}, {"author_id": 3}]
+        )
+
+    def test_aggregates_skip_null_except_count_star(self) -> None:
+        totals = (
+            self.db.table("reviews")
+            .aggregate(
+                total=fn.count(),
+                rated=fn.count("rating"),
+                sum_r=fn.sum("rating"),
+                avg_r=fn.avg("rating"),
+                min_r=fn.min("rating"),
+                max_r=fn.max("rating"),
+            )
+            .select("*")
+        )
+        self.assertEqual(
+            totals.all(),
+            [
+                {
+                    "total": 3,
+                    "rated": 2,
+                    "sum_r": Decimal("9.60"),
+                    "avg_r": Decimal("4.80"),
+                    "min_r": Decimal("4.60"),
+                    "max_r": Decimal("5.00"),
+                }
+            ],
+        )
+
+    def test_without_group_by_no_rows_still_answer_one_row(self) -> None:
+        none_read = (
+            self.books.where("pages", ">", 9999)
+            .aggregate(n=fn.count(), total=fn.sum("pages"))
+            .select("*")
+        )
+        self.assertEqual(none_read.all(), [{"n": 0, "total": None}])
+
+    def test_with_group_by_no_rows_answer_no_rows(self) -> None:
+        none_read = (
+            self.books.where("pages", ">", 9999)
+            .group_by("author_id")
+            .aggregate(n=fn.count())
+            .select("*")
+        )
+        self.assertEqual(none_read.all(), [])
+
+    def test_null_keys_share_one_group(self) -> None:
+        by_finish = (
+            self.db.table("reads")
+            .group_by("finished_at")
+            .aggregate(n=fn.count())
+            .order_by("finished_at")
+            .select("*")
+        )
+        self.assertEqual(
+            by_finish.all(),
+            [
+                {"finished_at": date(2023, 6, 24), "n": 1},
+                {"finished_at": date(2025, 8, 2), "n": 1},
+                {"finished_at": None, "n": 2},
+            ],
+        )
+
+    def test_sum_and_avg_of_an_int_column_are_decimal(self) -> None:
+        pages = (
+            self.books.group_by("author_id")
+            .aggregate(total=fn.sum("pages"), mean=fn.avg("pages"))
+            .order_by("author_id")
+            .select("*")
+            .all()
+        )
+        self.assertEqual(
+            pages,
+            [
+                {"author_id": 1, "total": Decimal(1120), "mean": Decimal(560)},
+                {"author_id": 2, "total": Decimal(1060), "mean": Decimal(530)},
+                {"author_id": 3, "total": Decimal(450), "mean": Decimal(450)},
+            ],
+        )
+        for row in pages:
+            self.assertIs(type(row["total"]), Decimal)
+            self.assertIs(type(row["mean"]), Decimal)
+
+    def test_avg_rounds_as_postgresql_rounds_numeric_division(self) -> None:
+        self.db.create_table(
+            "scores",
+            {"id": "int", "stars": "int", "score": "decimal", "weight": "float"},
+            primary_key="id",
+        )
+        self.db.table("scores").insert_many(
+            [
+                {"id": n, "stars": stars, "score": Decimal(f"{stars}.00"),
+                 "weight": float(stars)}
+                for n, stars in ((1, 1), (2, 2), (3, 2))
+            ]
+        )
+        [mean] = (
+            self.db.table("scores")
+            .aggregate(
+                stars=fn.avg("stars"),
+                score=fn.avg("score"),
+                weight=fn.avg("weight"),
+            )
+            .select("*")
+            .all()
+        )
+        self.assertEqual(str(mean["stars"]), "1.6666666666666667")
+        self.assertEqual(str(mean["score"]), "1.6666666666666667")
+        self.assertEqual(mean["weight"], 5 / 3)
+
+    def test_sum_and_avg_ignore_the_programs_decimal_precision(self) -> None:
+        self.db.create_table(
+            "payments", {"id": "int", "amount": "decimal"}, primary_key="id"
+        )
+        payments = self.db.table("payments")
+        payments.insert_many(
+            [
+                {"id": 1, "amount": Decimal("12345.67")},
+                {"id": 2, "amount": Decimal("0.01")},
+            ]
+        )
+        with localcontext() as program:
+            program.prec = 4
+            [row] = (
+                payments.aggregate(total=fn.sum("amount"), mean=fn.avg("amount"))
+                .select("*")
+                .all()
+            )
+        self.assertEqual(row["total"], Decimal("12345.68"))
+        self.assertEqual(row["mean"], Decimal("6172.84"))
+
+    def test_a_float_sum_past_the_largest_float_is_refused(self) -> None:
+        self.db.create_table(
+            "readings", {"id": "int", "value": "float"}, primary_key="id"
+        )
+        readings = self.db.table("readings")
+        readings.insert_many([{"id": 1, "value": 1.7e308}, {"id": 2, "value": 1.7e308}])
+        for total in (fn.sum("value"), fn.avg("value")):
+            with self.subTest(total=total):
+                with self.assertRaisesRegex(ValueError, "out of range"):
+                    readings.aggregate(answer=total).select("answer").all()
+
+    def test_divide_numeric_matches_postgresql(self) -> None:
+        # each answer is PostgreSQL 18's, for SELECT dividend / divisor
+        for dividend, divisor, answer in (
+            ("5.00", 3, "1.6666666666666667"),
+            ("0", 2, "0.00000000000000000000"),
+            ("2", 3, "0.66666666666666666667"),
+            ("123456789", 7, "17636684.142857142857"),
+            ("-5", 3, "-1.6666666666666667"),
+            ("99999.99", 3, "33333.330000000000"),
+            ("0.0003", 7, "0.000042857142857142857143"),
+        ):
+            with self.subTest(dividend=dividend, divisor=divisor):
+                got = divide_numeric(Decimal(dividend), Decimal(divisor))
+                self.assertEqual(format(got, "f"), answer)
+
+    def test_where_filters_rows_before_groups_and_having_filters_groups(
+        self,
+    ) -> None:
+        long_books = (
+            self.books.where("pages", ">=", 450)
+            .group_by("author_id")
+            .aggregate(n=fn.count())
+            .having("n", ">=", 2)
+            .select("*")
+        )
+        self.assertEqual(long_books.all(), [{"author_id": 2, "n": 2}])
+        plan = long_books.explain(analyze=True)
+        having = plan.index("Filter (n >= 2)  [rows=1, removed=2,")
+        grouping = plan.index("HashAggregate (by=author_id; COUNT(*) AS n)")
+        where = plan.index("Filter (pages >= 450)  [rows=4, removed=1,")
+        self.assertLess(having, grouping)
+        self.assertLess(grouping, where)
+
+    def test_count_distinct_counts_books_where_count_counts_joined_copies(
+        self,
+    ) -> None:
+        self.assertEqual(
+            self.shelf_by_author.all(),
+            [
+                {"authors.name": "McMurtry", "distinct_books": 2, "total_copies": 3},
+                {"authors.name": "Murakami", "distinct_books": 2, "total_copies": 2},
+            ],
+        )
+
+    def test_a_left_join_counts_an_unmatched_row_but_not_its_nulls(self) -> None:
+        unread = (
+            self.books.left_join("reads", on=("books.id", "reads.book_id"))
+            .where("books.id", "=", 2)
+            .group_by("books.id", "books.title")
+            .aggregate(
+                row_count=fn.count(),
+                attempts=fn.count("reads.id"),
+                finishes=fn.count("reads.finished_at"),
+            )
+            .select("books.title", "row_count", "attempts", "finishes")
+        )
+        self.assertEqual(
+            unread.all(),
+            [
+                {
+                    "books.title": "Last Picture Show",
+                    "row_count": 1,
+                    "attempts": 0,
+                    "finishes": 0,
+                }
+            ],
+        )
+
+    def test_sql_prints_aggregates_group_by_and_having(self) -> None:
+        self.assertEqual(
+            self.shelf_by_author.sql(),
+            (
+                "SELECT authors.name, COUNT(DISTINCT books.id) AS distinct_books, "
+                "COUNT(copies.id) AS total_copies FROM authors "
+                "JOIN books ON authors.id = books.author_id "
+                "JOIN copies ON books.id = copies.book_id "
+                "GROUP BY authors.id, authors.name "
+                "HAVING COUNT(DISTINCT books.id) >= ? "
+                "ORDER BY total_copies DESC NULLS LAST, authors.name ASC NULLS LAST",
+                [2],
+            ),
+        )
+        self.assertEqual(
+            self.books.group_by("author_id")
+            .aggregate(n=fn.count())
+            .select("*")
+            .sql(),
+            ("SELECT author_id, COUNT(*) AS n FROM books GROUP BY author_id", []),
+        )
+
+    def test_explain_names_hash_aggregate_and_plain_aggregate(self) -> None:
+        grouped = self.books.group_by("author_id").aggregate(n=fn.count())
+        self.assertIn(
+            "HashAggregate (by=author_id; COUNT(*) AS n)  [rows=3, groups=3,",
+            grouped.select("*").explain(analyze=True),
+        )
+        whole = self.books.aggregate(n=fn.count(), total=fn.sum("pages"))
+        self.assertEqual(
+            whole.select("*").explain(),
+            "Project (columns=n, total)\n"
+            "-> Aggregate (COUNT(*) AS n, SUM(pages) AS total)\n"
+            "  -> Scan (table=books, columns=pages)",
+        )
+
+    def test_count_runs_as_an_aggregate_of_count_star(self) -> None:
+        self.assertEqual(self.books.where("pages", ">", 450).count(), 3)
+        self.assertEqual(
+            self.books.explain(count=True),
+            "Aggregate (COUNT(*) AS count)\n-> Scan (table=books, columns=(none))",
+        )
+
+    def test_a_column_outside_the_group_key_is_refused_where_it_is_named(
+        self,
+    ) -> None:
+        grouped = self.books.group_by("author_id").aggregate(n=fn.count())
+        message = "Column 'title' must appear in group_by\\(\\) or be used in aggregate"
+        for bad in (
+            grouped.select("author_id", "title"),
+            grouped.having("title", "=", "Kafka").select("*"),
+            grouped.order_by("title").select("*"),
+        ):
+            with self.assertRaisesRegex(ValueError, message):
+                bad.all()
+
+    def test_having_needs_group_by_or_aggregate(self) -> None:
+        ungrouped = self.books.having("pages", ">", 100).select("title")
+        message = "having\\(\\) requires group_by\\(\\) or aggregate\\(\\)"
+        with self.assertRaisesRegex(ValueError, message):
+            ungrouped.all()
+        with self.assertRaisesRegex(ValueError, message):
+            ungrouped.sql()
+
+    def test_group_by_and_aggregate_refuse_bad_shapes(self) -> None:
+        books = self.books
+        for make, error, message in (
+            (lambda: books.group_by(), ValueError, "requires at least one column"),
+            (
+                lambda: books.group_by("author_id").group_by("pages"),
+                ValueError,
+                "can only be called once",
+            ),
+            (
+                lambda: books.group_by("author_id", "author_id"),
+                ValueError,
+                "Duplicate column in group_by\\(\\): author_id",
+            ),
+            (lambda: books.aggregate(), ValueError, "requires at least one aggregate"),
+            (
+                lambda: books.aggregate(n=("total", "pages")),
+                TypeError,
+                r"such as fn.sum\(\"pages\"\), not \('total', 'pages'\)",
+            ),
+            (
+                lambda: books.aggregate(n=fn.sum("*")),
+                ValueError,
+                r"fn.sum\(\) needs a column's name, not '\*'",
+            ),
+            (
+                lambda: books.aggregate(n=fn.max(["pages"])),
+                TypeError,
+                r"fn.max\(\) takes a column's name, not",
+            ),
+            (
+                lambda: books.aggregate(n=fn.count()).aggregate(n=fn.max("id")),
+                ValueError,
+                "Duplicate aggregate name: n",
+            ),
+        ):
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(error, message):
+                    make()
+
+    def test_an_aggregate_refuses_a_column_it_cannot_read(self) -> None:
+        for table, total, error, message in (
+            ("books", fn.sum("title"), TypeError, "title is text"),
+            ("books", fn.avg("title"), TypeError, "title is text"),
+            ("copies", fn.min("hardcover"), TypeError, "bool column: hardcover"),
+            ("books", fn.max("nope"), ValueError, "Unknown column: nope"),
+        ):
+            query = self.db.table(table).aggregate(bad=total).select("*")
+            with self.subTest(total=total):
+                with self.assertRaisesRegex(error, message):
+                    query.all()
+
+    def test_an_aggregate_name_cannot_repeat_a_group_by_column(self) -> None:
+        clash = (
+            self.books.group_by("author_id")
+            .aggregate(author_id=fn.count())
+            .select("*")
+        )
+        with self.assertRaisesRegex(ValueError, "collides with group_by\\(\\) column"):
+            clash.all()
+
+    def test_writes_and_count_refuse_grouping(self) -> None:
+        for bad in (
+            self.books.group_by("author_id"),
+            self.books.aggregate(n=fn.count()),
+            self.books.group_by("author_id").having("author_id", "=", 1),
+        ):
+            with self.assertRaisesRegex(ValueError, "cannot be used with"):
+                bad.count()
+            with self.assertRaisesRegex(ValueError, "cannot be used with"):
+                bad.delete_all()
 
 
 if __name__ == "__main__":

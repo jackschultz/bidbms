@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import IO, Any
 
+from .aggregates import Accumulator, Aggregate, CountRows, NamedAggregates
 from .types import (
     CellValue,
     ColumnDef,
@@ -307,6 +308,21 @@ def joined_columns(
             if join.kind in ("left", "full"):
                 col_def = replace(col_def, nullable=True)
             out[f"{join.table}.{col}"] = col_def
+    return out
+
+
+def grouped_columns(
+    columns: dict[str, ColumnDef],
+    group_by: tuple[str, ...],
+    aggregates: NamedAggregates,
+) -> dict[str, ColumnDef]:
+    """The columns of the rows a grouped query returns: the group key, then
+    each aggregate by its name. No other column of the rows read is left,
+    since it can hold many values within one group.
+    """
+    out = {col: columns[col] for col in group_by}
+    for name, agg in aggregates:
+        out[name] = agg.output_column(columns)
     return out
 
 
@@ -706,14 +722,30 @@ class Project(PlanNode):
         return {col: row[col] for col in self.columns}
 
 
-class Count(PlanNode):
-    """Blocking aggregate: pull every matching row into one integer counter."""
+class HashAggregate(PlanNode):
+    """Blocking node: put each row from its child in a hash table keyed by
+    the group key, keep one accumulator per aggregate for each group, and
+    return one row per group once its child runs out.
+
+    With no group key every row is in the one group, so it returns one row
+    even when no row reaches it, and EXPLAIN calls it Aggregate, as
+    PostgreSQL does.
+    """
 
     blocking: bool = True
 
-    def __init__(self, child: PlanNode) -> None:
+    def __init__(
+        self,
+        child: PlanNode,
+        group_by: tuple[str, ...],
+        aggregates: NamedAggregates,
+    ) -> None:
         self.child = child
-        self.done: bool = False
+        self.group_by = group_by
+        self.aggregates = aggregates
+        self.rows: list[Row] | None = None
+        self.index: int = 0
+        self.groups: int = 0
 
     def children(self) -> tuple[PlanNode, ...]:
         return (self.child,)
@@ -721,21 +753,52 @@ class Count(PlanNode):
     def set_children(self, children: tuple[PlanNode, ...]) -> None:
         (self.child,) = children
 
+    def extra_stats(self) -> tuple[str, ...]:
+        return (f"groups={self.groups:,}",) if self.group_by else ()
+
     def describe(self) -> str:
-        return "Aggregate (COUNT(*))"
+        aggs = ", ".join(f"{agg.sql()} AS {name}" for name, agg in self.aggregates)
+        if not self.group_by:
+            return f"Aggregate ({aggs})"
+        keys = f"by={', '.join(self.group_by)}"
+        return f"HashAggregate ({keys}; {aggs})" if aggs else f"HashAggregate ({keys})"
 
     def open(self) -> None:
-        self.done = False
+        self.rows = None
+        self.index = 0
+        self.groups = 0
         self.child.open()
 
     def next(self) -> Row | None:
-        if self.done:
+        if self.rows is None:
+            self.rows = self._group_rows()
+            self.groups = len(self.rows)
+        if self.index >= len(self.rows):
             return None
-        total = 0
-        while self.child.next() is not None:
-            total += 1
-        self.done = True
-        return {"count": total}
+        row = self.rows[self.index]
+        self.index += 1
+        return row
+
+    def _group_rows(self) -> list[Row]:
+        groups: dict[tuple[CellValue | None, ...], list[Accumulator]] = {}
+        while (row := self.child.next()) is not None:
+            key = tuple(row[col] for col in self.group_by)
+            if key not in groups:
+                groups[key] = [agg.function() for _, agg in self.aggregates]
+            for (_, agg), acc in zip(self.aggregates, groups[key]):
+                acc.step(None if agg.column == "*" else row[agg.column])
+        if not self.group_by and not groups:
+            groups[()] = [agg.function() for _, agg in self.aggregates]
+        return [
+            dict(zip(self.group_by, key))
+            | {name: acc.finalize() for (name, _), acc in zip(self.aggregates, accs)}
+            for key, accs in groups.items()
+        ]
+
+    def close(self) -> None:
+        self.rows = None
+        self.index = 0
+        self.child.close()
 
 
 class Analyze(PlanNode):
@@ -845,30 +908,45 @@ def build_plan(
     offset: int | None,
     limit: int | None,
     joins: tuple[Join, ...] = (),
+    group_by: tuple[str, ...] = (),
+    aggregates: NamedAggregates = (),
+    having: tuple[Predicate, ...] = (),
 ) -> PlanNode:
     """Build an execution plan for a row-returning query.
 
-    columns are the table's own. With joins, the selected, filtered and
-    sorted columns are named table.column.
+    columns are the table's own. With joins, the columns it names are
+    table.column. The filters read the rows scanned. A grouped query then
+    turns those into one row per group, which having filters, and order_by,
+    offset, limit and selected read the grouped rows.
     """
-    referenced = (
-        set(selected)
-        | {col for col, _, _ in filters}
-        | {col for col, _, _ in order_by}
-    )
+    grouped = bool(group_by or aggregates)
+    referenced = {col for col, _, _ in filters}
+    if grouped:
+        referenced |= set(group_by)
+        referenced |= {agg.column for _, agg in aggregates if agg.column != "*"}
+    else:
+        referenced |= set(selected) | {col for col, _, _ in order_by}
     plan = _build_source(path, table, columns, joins, referenced)
-    columns = joined_columns(table, columns, joins)
+    row_columns = joined_columns(table, columns, joins)
     if filters:
-        plan = Filter(plan, columns, filters)
+        plan = Filter(plan, row_columns, filters)
+    if grouped:
+        plan = HashAggregate(plan, group_by, aggregates)
+        row_columns = grouped_columns(row_columns, group_by, aggregates)
+        if having:
+            plan = Filter(plan, row_columns, having)
     if order_by:
         sort_cols = set(selected) | {col for col, _, _ in order_by}
-        keep = tuple(col for col in columns if col in sort_cols)
+        keep = tuple(col for col in row_columns if col in sort_cols)
         plan = Sort(plan, order_by, keep)
     if offset:
         plan = Offset(plan, offset)
     if limit is not None:
         plan = Limit(plan, limit)
     return Project(plan, selected)
+
+
+COUNT_ROWS = Aggregate(CountRows, "*")
 
 
 def build_count_plan(
@@ -879,12 +957,13 @@ def build_count_plan(
     filters: tuple[Predicate, ...],
     joins: tuple[Join, ...] = (),
 ) -> PlanNode:
-    """Build an execution plan for a COUNT(*) aggregate query."""
+    """Build an execution plan for a COUNT(*) query: an aggregate with no
+    group key, answering one row, {"count": n}."""
     referenced = {col for col, _, _ in filters}
     plan = _build_source(path, table, columns, joins, referenced)
     if filters:
         plan = Filter(plan, joined_columns(table, columns, joins), filters)
-    return Count(plan)
+    return HashAggregate(plan, (), (("count", COUNT_ROWS),))
 
 
 def execute_plan(plan: PlanNode) -> list[Row]:

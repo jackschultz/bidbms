@@ -1,3 +1,4 @@
+from . import fn
 from .engine import BIDBMS, Column, IntegrityError, Query, Sequence
 from .types import TYPES, ColumnType
 
@@ -9,4 +10,5 @@ __all__ = [
     "Query",
     "Sequence",
     "TYPES",
+    "fn",
 ]

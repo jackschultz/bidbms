@@ -32,7 +32,6 @@ from .shapes import (
     Table,
     outcome_from_json,
     outcome_to_json,
-    type_of,
 )
 
 HERE = Path(__file__).parent
@@ -177,7 +176,7 @@ def check_printed(case: Case, engine: Engine, sql: Engine) -> Verdict | None:
             return Verdict(case.name, case.area, name, "fail", detail)
         if isinstance(step, Read):
             columns = step.columns(tables)
-            types = tuple(type_of(tables, step.table, c) for c in columns)
+            types = step.column_types(tables)
         else:
             columns, types = (), ()
         printed = sql.run_printed(text, params, columns, types)

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -42,7 +42,19 @@ from . import Engine, Unavailable
 STEPS = ("insert", "insert_many", "update", "delete", "read", "count")
 QUERY = ("where", "where.in", "where.distinct", "order_by", "order_by.nulls")
 SQL_FEATURES = frozenset(
-    (*STEPS, *QUERY, "limit", "join", "join.left", "join.full", "null", "foreign_key")
+    (
+        *STEPS,
+        *QUERY,
+        "limit",
+        "join",
+        "join.left",
+        "join.full",
+        "group_by",
+        "aggregate",
+        "having",
+        "null",
+        "foreign_key",
+    )
 )
 JOIN_WORDS = {"inner": "JOIN", "left": "LEFT JOIN", "full": "FULL OUTER JOIN"}
 
@@ -132,18 +144,19 @@ class SqlEngine(Engine):
             table, column = column.split(".", 1)
         return f"{q(table)}.{q(column)}"
 
-    def _where(
+    def _conditions(
         self,
-        tables: Tables,
-        table: str,
+        keyword: str,
         filters: Sequence[Filter],
-        joined: bool = False,
+        ref_of: Callable[[str], str],
+        kind_of: Callable[[str], str],
     ) -> tuple[str, list[Any]]:
+        """A WHERE or HAVING clause and its parameters, or "" for no filters."""
         clauses: list[str] = []
         params: list[Any] = []
         for column, op, value in filters:
-            ref = self._ref(table, column, joined)
-            kind = type_of(tables, table, column)
+            ref = ref_of(column)
+            kind = kind_of(column)
             if op in SET_OPERATORS:
                 if not value:
                     clauses.append("1 = 0" if op == "in" else "1 = 1")
@@ -159,7 +172,23 @@ class SqlEngine(Engine):
             else:
                 clauses.append(f"{ref} {op.upper()} {self.mark}")
                 params.append(self.to_db(value, kind))
-        return (" WHERE " + " AND ".join(clauses) if clauses else ""), params
+        if not clauses:
+            return "", params
+        return f" {keyword} " + " AND ".join(clauses), params
+
+    def _where(
+        self,
+        tables: Tables,
+        table: str,
+        filters: Sequence[Filter],
+        joined: bool = False,
+    ) -> tuple[str, list[Any]]:
+        return self._conditions(
+            "WHERE",
+            filters,
+            lambda column: self._ref(table, column, joined),
+            lambda column: type_of(tables, table, column),
+        )
 
     def _values(self, tables: Tables, table: str, values: dict) -> list[Any]:
         return [self.to_db(v, type_of(tables, table, c)) for c, v in values.items()]
@@ -192,26 +221,61 @@ class SqlEngine(Engine):
         rows, _ = self.execute(f"SELECT COUNT(*) FROM {q(step.table)}{where}", params)
         return Number(rows[0][0])
 
+    def _agg_sql(self, table: str, func: str, column: str, joined: bool) -> str:
+        if func == "count":
+            target = "*" if column == "*" else self._ref(table, column, joined)
+            return f"COUNT({target})"
+        ref = self._ref(table, column, joined)
+        if func == "count_distinct":
+            return f"COUNT(DISTINCT {ref})"
+        return f"{func.upper()}({ref})"
+
     def do_read(self, step: Read, tables: Tables) -> Outcome:
         joined = bool(step.joins)
         columns = step.columns(tables)
-        types = tuple(type_of(tables, step.table, c) for c in columns)
-        if joined:
-            select = [f"{self._ref(step.table, c, True)} AS {q(c)}" for c in columns]
-        else:
-            select = [q(c) for c in columns]
+        types = step.column_types(tables)
+        agg_exprs = {
+            a.alias: self._agg_sql(step.table, a.func, a.column, joined)
+            for a in step.aggregates
+        }
+        select: list[str] = []
+        for c in columns:
+            if c in agg_exprs:
+                select.append(f"{agg_exprs[c]} AS {q(c)}")
+            elif joined:
+                select.append(f"{self._ref(step.table, c, True)} AS {q(c)}")
+            else:
+                select.append(q(c))
         sql = f"SELECT {', '.join(select)} FROM {q(step.table)}"
         for join in step.joins:
             left, right = (self._ref(step.table, c, True) for c in join.on)
             sql += f" {JOIN_WORDS[join.kind]} {q(join.table)} ON {left} = {right}"
         where, params = self._where(tables, step.table, step.where, joined)
         sql += where
-        if step.order_by:
-            sql += " ORDER BY " + ", ".join(
-                f"{self._ref(step.table, c, joined)} {way.upper()} "
-                f"NULLS {nulls.upper()}"
-                for c, way, nulls in step.order_by
+        if step.group_by:
+            group_refs = ", ".join(
+                self._ref(step.table, c, joined) for c in step.group_by
             )
+            sql += f" GROUP BY {group_refs}"
+        if step.having:
+            having, having_params = self._conditions(
+                "HAVING",
+                step.having,
+                lambda c: agg_exprs.get(c) or self._ref(step.table, c, joined),
+                step.post_types(tables).__getitem__,
+            )
+            sql += having
+            params += having_params
+        if step.order_by:
+            order_parts: list[str] = []
+            for c, way, nulls in step.order_by:
+                ref = (
+                    q(c)
+                    if c in agg_exprs
+                    else self._ref(step.table, c, joined)
+                )
+                order_parts.append(f"{ref} {way.upper()} NULLS {nulls.upper()}")
+            sql += " ORDER BY " + ", ".join(order_parts)
         sql += self.paging(step.limit, step.offset)
         rows, _ = self.execute(sql, params)
         return self._rows(columns, types, rows)

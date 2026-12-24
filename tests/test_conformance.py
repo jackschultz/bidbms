@@ -299,7 +299,7 @@ class TestTheSuiteCatchesAWrongEngine(unittest.TestCase):
         by_area = {c.name: c.area for c in CASES}
         wrong = {
             IgnoresForeignKeys: {"foreign_keys"},
-            LeftJoinsAsInner: {"joins", "library"},
+            LeftJoinsAsInner: {"joins", "library", "group_by"},
         }
         for kind, areas in wrong.items():
             engine = kind()

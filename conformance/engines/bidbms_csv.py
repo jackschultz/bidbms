@@ -32,7 +32,6 @@ from ..shapes import (
     Tables,
     Update,
     Value,
-    type_of,
 )
 from . import Engine
 
@@ -48,6 +47,9 @@ STEP_METHODS = {
     "join": "join",
     "join.left": "left_join",
     "join.full": "full_join",
+    "group_by": "group_by",
+    "aggregate": "aggregate",
+    "having": "having",
 }
 OPERATOR_FEATURES = {
     "=": "where",
@@ -169,6 +171,19 @@ class Bidbms(Engine):
             query = query.where(
                 column, op, list(value) if op in SET_OPERATORS else value
             )
+        if step.group_by:
+            query = query.group_by(*step.group_by)
+        if step.aggregates:
+            query = query.aggregate(
+                **{
+                    a.alias: getattr(bidbms.fn, a.func)(a.column)
+                    for a in step.aggregates
+                }
+            )
+        for column, op, value in step.having:
+            query = query.having(
+                column, op, list(value) if op in SET_OPERATORS else value
+            )
         query = query.select(*step.select)
         for column, way, nulls in step.order_by:
             if nulls == "last":
@@ -183,7 +198,7 @@ class Bidbms(Engine):
 
     def do_read(self, step: Read, tables: Tables) -> Outcome:
         columns = step.columns(tables)
-        types = tuple(type_of(tables, step.table, c) for c in columns)
+        types = step.column_types(tables)
         rows = self._read(step).all()
         return Rows(columns, types, tuple(tuple(r[c] for c in columns) for r in rows))
 

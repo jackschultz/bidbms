@@ -12,6 +12,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from .aggregates import Aggregate, NamedAggregates
 from .executor import (
     DIRECTIONS,
     DISTINCT_OPERATORS,
@@ -28,6 +29,7 @@ from .executor import (
     build_plan,
     execute_plan,
     format_plan,
+    grouped_columns,
     joined_columns,
     prepare_checks,
     row_matches,
@@ -399,6 +401,9 @@ class Query:
     _order_by: tuple[tuple[str, str, str], ...] = ()
     _limit: int | None = None
     _offset: int | None = None
+    _group_by: tuple[str, ...] = ()
+    _aggregates: NamedAggregates = ()
+    _having: tuple[tuple[str, str, Any], ...] = ()
 
     def _table_path(self) -> Path:
         return self._db.data_dir / f"{self._table}.csv"
@@ -432,6 +437,51 @@ class Query:
         )
         return replace(
             self, _filters=self._filters + ((column, op, stored),)
+        )
+
+    def group_by(self, *columns: str) -> Query:
+        """Group the rows read by one or more columns, the group key, so the
+        query returns one row for each different value of the key."""
+        if self._group_by:
+            raise ValueError("group_by() can only be called once")
+        if not columns:
+            raise ValueError("group_by() requires at least one column")
+        seen: set[str] = set()
+        for col in columns:
+            if not isinstance(col, str):
+                raise TypeError("group_by() column names must be str")
+            if col in seen:
+                raise ValueError(f"Duplicate column in group_by(): {col}")
+            seen.add(col)
+        return replace(self, _group_by=columns)
+
+    def aggregate(self, /, **aggs: Aggregate) -> Query:
+        """Add totals by name, as in aggregate(total=fn.sum("pages")).
+        Without group_by() every row is in one group."""
+        if not aggs:
+            raise ValueError("aggregate() requires at least one aggregate")
+        for name, agg in aggs.items():
+            _validate_name("aggregate", name)
+            if name in dict(self._aggregates):
+                raise ValueError(f"Duplicate aggregate name: {name}")
+            if not isinstance(agg, Aggregate):
+                raise TypeError(
+                    f"aggregate({name}=...) takes a function, "
+                    f'such as fn.sum("pages"), not {agg!r}'
+                )
+        return replace(self, _aggregates=(*self._aggregates, *aggs.items()))
+
+    def having(self, column: str, op: str, value: Any) -> Query:
+        """Add a filter on the grouped rows, as where() filters the rows
+        read: it names the group key or an aggregate, e.g.
+        .having("book_count", ">=", 2)."""
+        stored = (
+            tuple(value)
+            if isinstance(value, (list, set, frozenset))
+            else value
+        )
+        return replace(
+            self, _having=self._having + ((column, op, stored),)
         )
 
     def order_by(
@@ -489,6 +539,38 @@ class Query:
             raise ValueError(f"{name}() requires a non-negative int")
         return value
 
+    @staticmethod
+    def _format_sql_predicates(
+        predicates: tuple[tuple[str, str, Any], ...],
+        params: list[Any],
+        expr_map: dict[str, str] | None = None,
+    ) -> str:
+        clauses: list[str] = []
+        for col, raw_op, val in predicates:
+            op = validate_filter_shape(col, raw_op, val)
+            lhs = expr_map.get(col, col) if expr_map else col
+            if op in NULL_OPERATORS:
+                clauses.append(
+                    f"{lhs} IS NULL" if op == "is" else f"{lhs} IS NOT NULL"
+                )
+            elif op in DISTINCT_OPERATORS:
+                clauses.append(f"{lhs} {op.upper()} ?")
+                params.append(val)
+            elif op in SET_OPERATORS:
+                if not val:
+                    clauses.append("1 = 0" if op == "in" else "1 = 1")
+                else:
+                    marks = ", ".join("?" for _ in val)
+                    clauses.append(f"{lhs} {op.upper()} ({marks})")
+                    params.extend(val)
+            elif op in PATTERN_OPERATORS:
+                clauses.append(f"{lhs} {op.upper()} ?")
+                params.append(val)
+            else:
+                clauses.append(f"{lhs} {op} ?")
+                params.append(val)
+        return " AND ".join(clauses)
+
     def sql(self, *, count: bool = False) -> tuple[str, list[Any]]:
         """Format this query as a SELECT and its parameters, for reading.
 
@@ -506,6 +588,7 @@ class Query:
         for kind, table, (left, right) in self._validate_joins_shape():
             word = join_words[kind]
             source += f" {word} {table} ON {left} = {right}"
+        agg_exprs = {name: agg.sql() for name, agg in self._aggregates}
         if count:
             self._require_no_read_clauses("sql(count=True)", joins=True)
             parts = [f"SELECT COUNT(*) FROM {source}"]
@@ -513,7 +596,14 @@ class Query:
             limit_val: int | None = None
             offset_val: int | None = None
         else:
-            cols = ", ".join(self._require_select("sql"))
+            self._require_having_grouped()
+            selected = self._require_select("sql")
+            if selected == ("*",) and self._grouped:
+                selected = (*self._group_by, *agg_exprs)
+            cols = ", ".join(
+                f"{agg_exprs[col]} AS {col}" if col in agg_exprs else col
+                for col in selected
+            )
             order_terms = self._validate_order_by_shape()
             limit_val = self._validate_bound("limit", self._limit)
             offset_val = self._validate_bound("offset", self._offset)
@@ -521,30 +611,16 @@ class Query:
 
         params: list[Any] = []
         if self._filters:
-            clauses: list[str] = []
-            for col, raw_op, val in self._filters:
-                op = validate_filter_shape(col, raw_op, val)
-                if op in NULL_OPERATORS:
-                    clauses.append(
-                        f"{col} IS NULL" if op == "is" else f"{col} IS NOT NULL"
-                    )
-                elif op in DISTINCT_OPERATORS:
-                    clauses.append(f"{col} {op.upper()} ?")
-                    params.append(val)
-                elif op in SET_OPERATORS:
-                    if not val:
-                        clauses.append("1 = 0" if op == "in" else "1 = 1")
-                    else:
-                        marks = ", ".join("?" for _ in val)
-                        clauses.append(f"{col} {op.upper()} ({marks})")
-                        params.extend(val)
-                elif op in PATTERN_OPERATORS:
-                    clauses.append(f"{col} {op.upper()} ?")
-                    params.append(val)
-                else:
-                    clauses.append(f"{col} {op} ?")
-                    params.append(val)
-            parts.append("WHERE " + " AND ".join(clauses))
+            parts.append(
+                "WHERE " + self._format_sql_predicates(self._filters, params)
+            )
+        if self._group_by:
+            parts.append("GROUP BY " + ", ".join(self._group_by))
+        if self._having:
+            parts.append(
+                "HAVING "
+                + self._format_sql_predicates(self._having, params, agg_exprs)
+            )
         if order_terms:
             terms = ", ".join(
                 f"{col} {direction.upper()} NULLS {nulls.upper()}"
@@ -623,17 +699,34 @@ class Query:
         return tuple(joins)
 
     def _require_qualified(self) -> None:
-        """In a join every column is named table.column, since two tables
-        can share a column name."""
+        """In a join every table column is named table.column, since two tables
+        can share a column name. Named aggregate outputs stay bare."""
         if not self._joins:
             return
-        names = (
-            *(self._select or ()),
+        agg_names = dict(self._aggregates)
+        input_names = (
             *(col for col, _, _ in self._filters),
+            *self._group_by,
+            *(agg.column for _, agg in self._aggregates if agg.column != "*"),
+        )
+        post_names = (
+            *(self._select or ()),
+            *(col for col, _, _ in self._having),
             *(col for col, _, _ in self._order_by),
         )
-        for name in names:
-            if isinstance(name, str) and name != "*" and "." not in name:
+        for name in input_names:
+            if isinstance(name, str) and "." not in name:
+                raise ValueError(
+                    f"Unknown column: {name}; in a join, name each column "
+                    f"as table.column"
+                )
+        for name in post_names:
+            if (
+                isinstance(name, str)
+                and name != "*"
+                and name not in agg_names
+                and "." not in name
+            ):
                 raise ValueError(
                     f"Unknown column: {name}; in a join, name each column "
                     f"as table.column"
@@ -685,6 +778,47 @@ class Query:
             seen.add(col)
         return selected
 
+    @property
+    def _grouped(self) -> bool:
+        return bool(self._group_by or self._aggregates)
+
+    def _require_having_grouped(self) -> None:
+        if self._having and not self._grouped:
+            raise ValueError("having() requires group_by() or aggregate()")
+
+    def _output_columns(
+        self, columns: dict[str, ColumnDef]
+    ) -> dict[str, ColumnDef]:
+        """The columns that select, having and order_by can name: every
+        column read, or in a grouped query the group key and the aggregates.
+        A column that is neither holds many values within one group."""
+        self._require_having_grouped()
+        if not self._grouped:
+            return columns
+        for col in self._group_by:
+            if col not in columns:
+                raise ValueError(f"Unknown column: {col}")
+        for name, agg in self._aggregates:
+            if name in self._group_by:
+                raise ValueError(
+                    f"Aggregate name {name!r} collides with group_by() column"
+                )
+            if agg.column != "*" and agg.column not in columns:
+                raise ValueError(f"Unknown column: {agg.column}")
+        output = grouped_columns(columns, self._group_by, self._aggregates)
+        names = (
+            *(self._select or ()),
+            *(col for col, _, _ in self._having),
+            *(col for col, _, _ in self._order_by),
+        )
+        for name in names:
+            if isinstance(name, str) and name in columns and name not in output:
+                raise ValueError(
+                    f"Column {name!r} must appear in group_by() or be used "
+                    f"in aggregate()"
+                )
+        return output
+
     def _validate_filters(
         self, columns: dict[str, ColumnDef]
     ) -> tuple[Predicate, ...]:
@@ -699,6 +833,12 @@ class Query:
         passes joins=True, since it can count joined rows."""
         if self._joins and not joins:
             raise ValueError(f"{method}() cannot be used with .join(...)")
+        if self._group_by:
+            raise ValueError(f"{method}() cannot be used with .group_by(...)")
+        if self._aggregates:
+            raise ValueError(f"{method}() cannot be used with .aggregate(...)")
+        if self._having:
+            raise ValueError(f"{method}() cannot be used with .having(...)")
         if self._select is not None:
             raise ValueError(f"{method}() cannot be used with .select(...)")
         if self._order_by:
@@ -734,9 +874,11 @@ class Query:
         joins = self._resolve_joins(schemas)
         self._require_qualified()
         columns = joined_columns(self._table, schema.columns, joins)
-        selected = self._resolve_select(columns, method)
         filters = self._validate_filters(columns)
-        order_terms = self._validate_order_by(columns)
+        output = self._output_columns(columns)
+        having = validate_filters(output, self._having)
+        selected = self._resolve_select(output, method)
+        order_terms = self._validate_order_by(output)
         limit_val = self._validate_bound("limit", self._limit)
         offset_val = self._validate_bound("offset", self._offset)
         if limit_override is not None:
@@ -755,6 +897,9 @@ class Query:
             offset=offset_val,
             limit=limit_val,
             joins=joins,
+            group_by=self._group_by,
+            aggregates=self._aggregates,
+            having=having,
         )
 
     def _plan_count(self, method: str) -> PlanNode:

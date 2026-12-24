@@ -1,0 +1,201 @@
+{
+ "tables": [
+  {"name": "authors", "primary_key": ["id"], "columns": [
+    {"name": "id", "type": "int"}, {"name": "name", "type": "text"}]},
+  {"name": "books", "primary_key": ["id"], "columns": [
+    {"name": "id", "type": "int"}, {"name": "title", "type": "text"},
+    {"name": "author_id", "type": "int"}, {"name": "year", "type": "int"},
+    {"name": "pages", "type": "int"}]},
+  {"name": "copies", "primary_key": ["id"], "columns": [
+    {"name": "id", "type": "int"}, {"name": "book_id", "type": "int"},
+    {"name": "hardcover", "type": "bool"}]},
+  {"name": "reads", "primary_key": ["id"], "columns": [
+    {"name": "id", "type": "int"}, {"name": "book_id", "type": "int"},
+    {"name": "status", "type": "text"},
+    {"name": "finished_at", "type": "date", "nullable": true},
+    {"name": "pages_read", "type": "int"}]}
+ ],
+ "rows": {
+  "authors": [[1, "McMurtry"], [2, "Murakami"], [3, "Ishiguro"], [4, "Heller"]],
+  "books": [
+    [1, "Lonesome Dove", 1, 1985, 840],
+    [2, "The Last Picture Show", 1, 1966, 280],
+    [3, "Wind-Up Bird", 2, 1994, 600],
+    [4, "Kafka", 2, 2002, 460],
+    [5, "Norwegian Wood", 2, 1987, 300],
+    [6, "Remains of the Day", 3, 1989, 260],
+    [7, "The Unconsoled", 3, 1995, 540],
+    [8, "Catch-22", 4, 1961, 450]
+  ],
+  "copies": [
+    [1, 1, true], [2, 1, false], [3, 2, false],
+    [4, 3, true], [5, 3, false], [6, 4, false], [7, 5, false],
+    [8, 6, false], [9, 7, false], [10, 8, false]
+  ],
+  "reads": [
+    [1, 1, "finished", "2023-06-24", 840],
+    [2, 1, "finished", "2025-08-02", 840],
+    [3, 3, "finished", "2022-10-22", 600],
+    [4, 4, "finished", "2023-08-29", 460],
+    [5, 7, "dnf", null, 140],
+    [6, 8, "dnf", null, 200],
+    [7, 6, "reading", null, 120]
+  ]
+ },
+ "cases": [
+  {"name": "group_by_distinct_keys_only",
+   "about": "GROUP BY with no aggregate returns one row per distinct key.",
+   "steps": [
+    {"read": {"table": "reads", "group_by": ["status"], "select": ["status"], "order_by": [["status"]]}}]},
+  {"name": "group_by_status_aggregates",
+   "about": "COUNT(*), COUNT(nullable), SUM, AVG, MIN, MAX across reading statuses.",
+   "steps": [
+    {"read": {"table": "reads", "group_by": ["status"],
+              "aggregate": {
+                "attempts": ["count", "*"],
+                "finishes": ["count", "finished_at"],
+                "total_pages": ["sum", "pages_read"],
+                "avg_pages": ["avg", "pages_read"],
+                "min_pages": ["min", "pages_read"],
+                "max_pages": ["max", "pages_read"]
+              },
+              "select": ["status", "attempts", "finishes", "total_pages", "avg_pages", "min_pages", "max_pages"],
+              "order_by": [["status"]]}}]},
+  {"name": "whole_table_aggregates_skip_nulls",
+   "about": "Whole-table aggregates skip NULL ratings in COUNT(col), SUM, AVG, MIN, MAX.",
+   "tables": [
+    {"name": "reviews", "primary_key": ["id"], "columns": [
+      {"name": "id", "type": "int"}, {"name": "book_id", "type": "int"},
+      {"name": "rating", "type": "decimal", "nullable": true}]}
+   ],
+   "rows": {
+    "reviews": [[1, 1, "5.00"], [2, 3, "4.80"], [3, 4, "4.60"], [4, 7, null], [5, 8, null]]
+   },
+   "steps": [
+    {"read": {"table": "reviews",
+              "aggregate": {
+                "total_rows": ["count", "*"],
+                "rated": ["count", "rating"],
+                "sum_rating": ["sum", "rating"],
+                "avg_rating": ["avg", "rating"],
+                "min_rating": ["min", "rating"],
+                "max_rating": ["max", "rating"]
+              },
+              "select": ["total_rows", "rated", "sum_rating", "avg_rating", "min_rating", "max_rating"]}}]},
+  {"name": "whole_table_aggregates_on_empty_table",
+   "about": "Whole-table aggregate with 0 matching rows returns 1 row: COUNT=0, SUM/AVG/MIN/MAX=NULL.",
+   "steps": [
+    {"read": {"table": "books", "where": [["year", ">", 2099]],
+              "aggregate": {
+                "n": ["count", "*"],
+                "n_col": ["count", "pages"],
+                "n_dist": ["count_distinct", "author_id"],
+                "total": ["sum", "pages"],
+                "mean": ["avg", "pages"],
+                "lo": ["min", "pages"],
+                "hi": ["max", "pages"]
+              },
+              "select": ["n", "n_col", "n_dist", "total", "mean", "lo", "hi"]}}]},
+  {"name": "group_by_on_empty_input_returns_zero_rows",
+   "about": "GROUP BY with 0 matching rows returns 0 rows, unlike whole-table aggregate.",
+   "steps": [
+    {"read": {"table": "books", "where": [["year", ">", 2099]],
+              "group_by": ["author_id"],
+              "aggregate": {"n": ["count", "*"]},
+              "select": ["author_id", "n"]}}]},
+  {"name": "group_by_null_key_collects_nulls_into_one_bucket",
+   "about": "All NULL values of a grouped column land in one shared group bucket.",
+   "steps": [
+    {"read": {"table": "reads", "group_by": ["finished_at"],
+              "aggregate": {"n": ["count", "*"]},
+              "select": ["finished_at", "n"],
+              "order_by": [["finished_at", "asc", "last"]]}}]},
+  {"name": "group_by_where_before_and_having_after",
+   "about": "WHERE drops rows before buckets form; HAVING drops buckets after aggregates.",
+   "steps": [
+    {"read": {"table": "books",
+              "where": [["year", ">=", 1980]],
+              "group_by": ["author_id"],
+              "aggregate": {"book_count": ["count", "*"], "total_pages": ["sum", "pages"]},
+              "having": [["book_count", ">=", 2]],
+              "select": ["author_id", "book_count", "total_pages"],
+              "order_by": [["total_pages", "desc"], ["author_id"]]}}]},
+  {"name": "join_count_distinct_vs_count_on_copies",
+   "about": "COUNT(copies.id) counts physical copies; COUNT(DISTINCT books.id) counts distinct books.",
+   "steps": [
+    {"read": {"table": "authors",
+              "joins": [
+                {"table": "books", "on": ["authors.id", "books.author_id"]},
+                {"table": "copies", "on": ["books.id", "copies.book_id"]}
+              ],
+              "group_by": ["authors.id", "authors.name"],
+              "aggregate": {
+                "distinct_books": ["count_distinct", "books.id"],
+                "total_copies": ["count", "copies.id"]
+              },
+              "having": [["distinct_books", ">=", 2]],
+              "select": ["authors.name", "distinct_books", "total_copies"],
+              "order_by": [["distinct_books", "desc"], ["authors.id"]]}}]},
+  {"name": "left_join_count_star_vs_count_column",
+   "about": "LEFT JOIN keeps unmatched books with NULL reads.id: COUNT(*)=1 while COUNT(reads.id)=0.",
+   "steps": [
+    {"read": {"table": "books",
+              "joins": [{"table": "reads", "on": ["books.id", "reads.book_id"], "kind": "left"}],
+              "group_by": ["books.id", "books.title"],
+              "aggregate": {
+                "row_count": ["count", "*"],
+                "attempts": ["count", "reads.id"],
+                "finishes": ["count", "reads.finished_at"]
+              },
+              "select": ["books.title", "row_count", "attempts", "finishes"],
+              "order_by": [["books.id"]]}}]},
+  {"name": "having_with_limit_and_offset",
+   "about": "LIMIT and OFFSET apply after GROUP BY, HAVING, and ORDER BY.",
+   "steps": [
+    {"read": {"table": "books",
+              "group_by": ["author_id"],
+              "aggregate": {"book_count": ["count", "*"]},
+              "having": [["book_count", ">=", 1]],
+              "select": ["author_id", "book_count"],
+              "order_by": [["book_count", "desc"], ["author_id"]],
+              "limit": 2,
+              "offset": 1}}]},
+  {"name": "avg_rounds_as_numeric_division_does",
+   "about": "AVG of an int or decimal column is decimal, rounded to at least 16 significant digits as PostgreSQL rounds numeric division; SUM of an int column is decimal too.",
+   "tables": [
+    {"name": "ratings", "primary_key": ["id"], "columns": [
+      {"name": "id", "type": "int"}, {"name": "stars", "type": "int"},
+      {"name": "score", "type": "decimal"}]}
+   ],
+   "rows": {"ratings": [[1, 1, "1.00"], [2, 2, "2.00"], [3, 2, "2.00"]]},
+   "steps": [
+    {"read": {"table": "ratings",
+              "aggregate": {
+                "total_stars": ["sum", "stars"],
+                "avg_stars": ["avg", "stars"],
+                "avg_score": ["avg", "score"]
+              },
+              "select": ["total_stars", "avg_stars", "avg_score"]}}]},
+  {"name": "min_and_max_on_text_and_date",
+   "about": "MIN and MAX work on ordered non-numeric types (text, date), skipping NULLs.",
+   "steps": [
+    {"read": {"table": "reads",
+              "group_by": ["status"],
+              "aggregate": {
+                "earliest": ["min", "finished_at"],
+                "latest": ["max", "finished_at"]
+              },
+              "select": ["status", "earliest", "latest"],
+              "order_by": [["status"]]}}]},
+  {"name": "sum_and_avg_lose_no_digits",
+   "about": "The two large amounts cancel out and 0.04 is left. Python's decimals keep 28 digits unless told otherwise, which loses it.",
+   "tables": [{"name": "payments", "primary_key": ["id"], "columns": [
+     {"name": "id", "type": "int"}, {"name": "amount", "type": "decimal"}]}],
+   "rows": {"payments": [[1, "9999999999999999999999999999"], [2, "0.04"], [3, "-9999999999999999999999999999"]]},
+   "steps": [
+    {"read": {"table": "payments", "aggregate": {"total": ["sum", "amount"], "mean": ["avg", "amount"]},
+              "select": ["total", "mean"]}},
+    {"read": {"table": "payments", "where": [["id", "<", 3]], "aggregate": {"total": ["sum", "amount"], "mean": ["avg", "amount"]},
+              "select": ["total", "mean"]}}]}
+ ]
+}

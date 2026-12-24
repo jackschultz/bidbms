@@ -460,6 +460,32 @@
     }
    ]
   },
+  "avg_rounds_as_numeric_division_does": {
+   "digest": "27399143dcc91d48",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "total_stars",
+       "avg_stars",
+       "avg_score"
+      ],
+      "rows": [
+       [
+        "5",
+        "1.6666666666666667",
+        "1.6666666666666667"
+       ]
+      ],
+      "types": [
+       "decimal",
+       "decimal",
+       "decimal"
+      ]
+     }
+    }
+   ]
+  },
   "books_never_lent": {
    "digest": "77882e80340f3a20",
    "outcomes": [
@@ -1694,6 +1720,203 @@
     }
    ]
   },
+  "group_by_distinct_keys_only": {
+   "digest": "6bc4ca763d420f7e",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "status"
+      ],
+      "rows": [
+       [
+        "dnf"
+       ],
+       [
+        "finished"
+       ],
+       [
+        "reading"
+       ]
+      ],
+      "types": [
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "group_by_null_key_collects_nulls_into_one_bucket": {
+   "digest": "3f6b663b20c120c5",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "finished_at",
+       "n"
+      ],
+      "rows": [
+       [
+        "2022-10-22",
+        1
+       ],
+       [
+        "2023-06-24",
+        1
+       ],
+       [
+        "2023-08-29",
+        1
+       ],
+       [
+        "2025-08-02",
+        1
+       ],
+       [
+        null,
+        3
+       ]
+      ],
+      "types": [
+       "date",
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "group_by_on_empty_input_returns_zero_rows": {
+   "digest": "13b05180fedb0786",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "author_id",
+       "n"
+      ],
+      "rows": [],
+      "types": [
+       "int",
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "group_by_status_aggregates": {
+   "digest": "69b00ee0ad375f14",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "status",
+       "attempts",
+       "finishes",
+       "total_pages",
+       "avg_pages",
+       "min_pages",
+       "max_pages"
+      ],
+      "rows": [
+       [
+        "dnf",
+        2,
+        0,
+        "340",
+        "170.0000000000000000",
+        140,
+        200
+       ],
+       [
+        "finished",
+        4,
+        4,
+        "2740",
+        "685.0000000000000000",
+        460,
+        840
+       ],
+       [
+        "reading",
+        1,
+        0,
+        "120",
+        "120.0000000000000000",
+        120,
+        120
+       ]
+      ],
+      "types": [
+       "text",
+       "int",
+       "int",
+       "decimal",
+       "decimal",
+       "int",
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "group_by_where_before_and_having_after": {
+   "digest": "e6d92ffe7f8cff37",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "author_id",
+       "book_count",
+       "total_pages"
+      ],
+      "rows": [
+       [
+        2,
+        3,
+        "1360"
+       ],
+       [
+        3,
+        2,
+        "800"
+       ]
+      ],
+      "types": [
+       "int",
+       "int",
+       "decimal"
+      ]
+     }
+    }
+   ]
+  },
+  "having_with_limit_and_offset": {
+   "digest": "dea5101c020a5ac1",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "author_id",
+       "book_count"
+      ],
+      "rows": [
+       [
+        1,
+        2
+       ],
+       [
+        3,
+        2
+       ]
+      ],
+      "types": [
+       "int",
+       "int"
+      ]
+     }
+    }
+   ]
+  },
   "ilike_beyond_ascii": {
    "digest": "16f84081272a58df",
    "outcomes": [
@@ -2891,6 +3114,42 @@
     }
    ]
   },
+  "join_count_distinct_vs_count_on_copies": {
+   "digest": "85a74103c3137237",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "authors.name",
+       "distinct_books",
+       "total_copies"
+      ],
+      "rows": [
+       [
+        "Murakami",
+        3,
+        4
+       ],
+       [
+        "McMurtry",
+        2,
+        3
+       ],
+       [
+        "Ishiguro",
+        2,
+        2
+       ]
+      ],
+      "types": [
+       "text",
+       "int",
+       "int"
+      ]
+     }
+    }
+   ]
+  },
   "join_drops_a_row_with_no_match": {
    "digest": "0e956411e8164e72",
    "outcomes": [
@@ -2986,6 +3245,77 @@
       ],
       "types": [
        "text"
+      ]
+     }
+    }
+   ]
+  },
+  "left_join_count_star_vs_count_column": {
+   "digest": "b1b64e9c229c91ed",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "books.title",
+       "row_count",
+       "attempts",
+       "finishes"
+      ],
+      "rows": [
+       [
+        "Lonesome Dove",
+        2,
+        2,
+        2
+       ],
+       [
+        "The Last Picture Show",
+        1,
+        0,
+        0
+       ],
+       [
+        "Wind-Up Bird",
+        1,
+        1,
+        1
+       ],
+       [
+        "Kafka",
+        1,
+        1,
+        1
+       ],
+       [
+        "Norwegian Wood",
+        1,
+        0,
+        0
+       ],
+       [
+        "Remains of the Day",
+        1,
+        1,
+        0
+       ],
+       [
+        "The Unconsoled",
+        1,
+        1,
+        0
+       ],
+       [
+        "Catch-22",
+        1,
+        1,
+        0
+       ]
+      ],
+      "types": [
+       "text",
+       "int",
+       "int",
+       "int"
       ]
      }
     }
@@ -3672,6 +4002,42 @@
        "text",
        "text",
        "int"
+      ]
+     }
+    }
+   ]
+  },
+  "min_and_max_on_text_and_date": {
+   "digest": "4e2ccc4f2ffbd3d1",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "status",
+       "earliest",
+       "latest"
+      ],
+      "rows": [
+       [
+        "dnf",
+        null,
+        null
+       ],
+       [
+        "finished",
+        "2022-10-22",
+        "2025-08-02"
+       ],
+       [
+        "reading",
+        null,
+        null
+       ]
+      ],
+      "types": [
+       "text",
+       "date",
+       "date"
       ]
      }
     }
@@ -4527,6 +4893,47 @@
        "int",
        "text",
        "int"
+      ]
+     }
+    }
+   ]
+  },
+  "sum_and_avg_lose_no_digits": {
+   "digest": "30003df0330e3acf",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "total",
+       "mean"
+      ],
+      "rows": [
+       [
+        "0.04",
+        "0.01333333333333333333"
+       ]
+      ],
+      "types": [
+       "decimal",
+       "decimal"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "total",
+       "mean"
+      ],
+      "rows": [
+       [
+        "9999999999999999999999999999.04",
+        "4999999999999999999999999999.52"
+       ]
+      ],
+      "types": [
+       "decimal",
+       "decimal"
       ]
      }
     }
@@ -6306,6 +6713,79 @@
     }
    ]
   },
+  "whole_table_aggregates_on_empty_table": {
+   "digest": "e8fe5e406e95fc78",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "n",
+       "n_col",
+       "n_dist",
+       "total",
+       "mean",
+       "lo",
+       "hi"
+      ],
+      "rows": [
+       [
+        0,
+        0,
+        0,
+        null,
+        null,
+        null,
+        null
+       ]
+      ],
+      "types": [
+       "int",
+       "int",
+       "int",
+       "decimal",
+       "decimal",
+       "int",
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "whole_table_aggregates_skip_nulls": {
+   "digest": "a18a21556243a6a9",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "total_rows",
+       "rated",
+       "sum_rating",
+       "avg_rating",
+       "min_rating",
+       "max_rating"
+      ],
+      "rows": [
+       [
+        5,
+        3,
+        "14.40",
+        "4.8000000000000000",
+        "4.60",
+        "5.00"
+       ]
+      ],
+      "types": [
+       "int",
+       "int",
+       "decimal",
+       "decimal",
+       "decimal",
+       "decimal"
+      ]
+     }
+    }
+   ]
+  },
   "write_the_same_id_to_a_friend_with_loans": {
    "digest": "be00e89d5b3b577e",
    "outcomes": [
@@ -6342,5 +6822,5 @@
   }
  },
  "engine": "postgresql",
- "version": "18.6"
+ "version": "18.7"
 }

@@ -1,13 +1,18 @@
-title,author,year,copy,hardcover,rating,acquired_on,added_at
-Lonesome Dove,Larry McMurtry,1985,1,true,4.95,2023-05-14,2026-11-01T14:00:00Z
-Lonesome Dove,Larry McMurtry,1985,2,false,4.95,2024-02-19,2026-11-01T14:05:00Z
-My Struggle: Book 1,Karl Ove Knausgård,2009,1,false,4.60,2024-06-03,2026-11-02T15:10:00Z
-The Morning Star,Karl Ove Knausgård,2020,1,true,4.50,2025-01-12,2026-11-02T15:12:00Z
-The Wind-Up Bird Chronicle,Haruki Murakami,1994,1,true,4.85,2022-09-20,2026-11-03T16:00:00Z
-Kafka on the Shore,Haruki Murakami,2002,1,false,4.70,2023-08-11,2026-11-03T16:05:00Z
-Killing Commendatore,Haruki Murakami,2017,1,true,4.25,2024-11-05,2026-11-03T16:10:00Z
-Seeing That Frees,Rob Burbea,2014,1,false,4.90,2023-03-28,2026-11-04T17:00:00Z
-Catch-22,Joseph Heller,1961,1,false,4.50,2021-10-15,2026-11-05T18:00:00Z
-One Hundred Years of Solitude,Gabriel García Márquez,1967,1,true,4.80,2022-04-09,2026-11-05T18:15:00Z
-The Remains of the Day,Kazuo Ishiguro,1989,1,false,4.75,2024-07-22,2026-11-06T19:00:00Z
-The Unconsoled,Kazuo Ishiguro,1995,1,false,4.10,2025-04-30,2026-11-06T19:05:00Z
+title,author_id,year,pages
+Lonesome Dove,1,1985,843
+The Last Picture Show,1,1966,280
+My Struggle: Book 1,2,2009,430
+The Morning Star,2,2020,666
+The Wind-Up Bird Chronicle,3,1994,607
+Kafka on the Shore,3,2002,467
+Killing Commendatore,3,2017,678
+Norwegian Wood,3,1987,296
+Seeing That Frees,4,2014,412
+Catch-22,5,1961,453
+One Hundred Years of Solitude,6,1967,417
+Love in the Time of Cholera,6,1985,348
+The Remains of the Day,7,1989,258
+The Unconsoled,7,1995,535
+Never Let Me Go,7,2005,288
+The Buried Giant,7,2015,317
+The Sellout,8,2015,289
