@@ -10,31 +10,31 @@ import tempfile
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, overload
 
 from .aggregates import Aggregate, NamedAggregates
+from .conditions import (
+    AllOf,
+    AnyOf,
+    Condition,
+    check_conditions,
+    condition_columns,
+    format_conditions,
+    matcher,
+    one_condition,
+)
 from .executor import (
     DIRECTIONS,
-    DISTINCT_OPERATORS,
-    NULL_OPERATORS,
     NULLS_ORDERS,
-    PATTERN_OPERATORS,
-    SET_OPERATORS,
     Join,
     OrderTerm,
     PlanNode,
-    Predicate,
-    Row,
     build_count_plan,
     build_plan,
     execute_plan,
     format_plan,
     grouped_columns,
     joined_columns,
-    prepare_checks,
-    row_matches,
-    validate_filter_shape,
-    validate_filters,
     wrap_analyze,
 )
 from .types import (
@@ -42,14 +42,17 @@ from .types import (
     CellValue,
     ColumnDef,
     ColumnType,
+    IntegrityError,
+    Row,
+    append_csv_rows,
     encode_csv_cell,
     open_csv_rows,
     parse_csv_cell,
     read_csv_import,
     resolve_type,
+    unknown_column,
     validate_value,
     write_csv_row,
-    write_csv_rows,
 )
 
 # Lowercase letters, digits and underscores, starting with a letter.
@@ -62,15 +65,9 @@ STRUCTURE_COLUMNS: dict[str, ColumnDef] = {
     "nullable": ColumnDef(TYPES["bool"]),
     "default": ColumnDef(TYPES["text"], nullable=True),
 }
-# A column default in _structure.csv is NULL (empty cell = no default),
-# literal "null" (default is NULL), nextval(<sequence>), a SQL single-quoted
-# string literal for text columns ('' for empty string, 'null' for "null"),
-# or the type's canonical CSV value for all other types.
+# A default is null, nextval(<sequence>), 'quoted text', or the type's CSV value.
 NEXTVAL = re.compile(r"nextval\(([a-z][a-z0-9_]*)\)")
-# One row per column of each key: a table's primary key is constraint 1,
-# kind "primary", each unique rule after it is kind "unique", and each
-# foreign key after those is kind "foreign". Only a foreign key fills
-# ref_table and ref_column, the primary key it points at.
+# One row per column of each key: primary, then unique, then foreign.
 KEYS = "_keys"
 KEYS_COLUMNS: dict[str, ColumnDef] = {
     "table": ColumnDef(TYPES["text"]),
@@ -87,11 +84,6 @@ SEQUENCE_COLUMNS: dict[str, ColumnDef] = {
     "last_value": ColumnDef(TYPES["int"]),
     "is_called": ColumnDef(TYPES["bool"]),
 }
-
-
-class IntegrityError(ValueError):
-    """Raised when a write violates a primary key, unique, NOT NULL, or
-    foreign key constraint."""
 
 
 class _NoDefault:
@@ -128,6 +120,13 @@ class _TableSchema:
     unique: tuple[tuple[str, ...], ...] = ()
     foreign_keys: tuple[_ForeignKey, ...] = ()
 
+    def fresh_keys(self) -> list[_SeenKeys]:
+        """Every key a row must not repeat, with no rows seen yet."""
+        return [
+            _SeenKeys("primary key", self.primary_key),
+            *(_SeenKeys("unique key", cols) for cols in self.unique),
+        ]
+
 
 SYSTEM_TABLES: dict[str, _TableSchema] = {
     STRUCTURE: _TableSchema(
@@ -154,6 +153,7 @@ def _validate_name(kind: str, name: str) -> None:
 def _normalize_key(
     kind: str, cols: str | tuple[str, ...], columns: dict[str, ColumnDef]
 ) -> tuple[str, ...]:
+    key: tuple[str, ...]
     if isinstance(cols, str):
         key = (cols,)
     elif isinstance(cols, tuple):
@@ -196,11 +196,8 @@ def _resolve_foreign_keys(
     columns: dict[str, ColumnDef],
     schemas: dict[str, _TableSchema],
 ) -> tuple[_ForeignKey, ...]:
-    """Check each foreign key against the tables that exist.
-
-    It points at the primary key of a table made before this one, and the
-    two columns share a type, so a value in one can be a value in the other.
-    """
+    """Check that each one points at the primary key of a table that exists,
+    and that the two columns share a type."""
     if foreign_keys is None:
         return ()
     if not isinstance(foreign_keys, dict):
@@ -340,16 +337,61 @@ def _encode_row(columns: dict[str, ColumnDef], row: Row) -> list[str | None]:
     ]
 
 
-def _key_values(
-    row: Row, cols: tuple[str, ...]
-) -> tuple[CellValue | None, ...]:
-    return tuple(row[col] for col in cols)
+class _SeenKeys:
+    """One primary key or unique rule, and its values in the rows seen so far."""
+
+    def __init__(self, label: str, columns: tuple[str, ...]) -> None:
+        self.label = label
+        self.columns = columns
+        self.values: set[tuple[CellValue | None, ...]] = set()
+
+    def check(self, row: Row) -> tuple[CellValue | None, ...] | None:
+        """The row's key, refused if already seen. A key with a NULL equals no
+        other, so it answers None."""
+        key = tuple(row[col] for col in self.columns)
+        if None in key:
+            return None
+        if key in self.values:
+            shown = ", ".join(
+                f"{col}={val!r}" for col, val in zip(self.columns, key, strict=True)
+            )
+            raise IntegrityError(f"Duplicate {self.label}: {shown}")
+        return key
+
+    def add(self, row: Row) -> None:
+        key = self.check(row)
+        if key is not None:
+            self.values.add(key)
 
 
-def _format_key(
-    cols: tuple[str, ...], values: tuple[CellValue | None, ...]
-) -> str:
-    return ", ".join(f"{col}={val!r}" for col, val in zip(cols, values))
+class _SequenceFill:
+    """Fills one column with its sequence's next free numbers.
+
+    next_free is shared by every column that draws from the same sequence.
+    """
+
+    def __init__(self, col: str, sequence: str, next_free: dict[str, int]) -> None:
+        self.col = col
+        self.sequence = sequence
+        self.next_free = next_free
+        self.first = next_free[sequence]
+        self.taken: set[int] = set()
+
+    def skip(self, row: Row) -> None:
+        """Never hand out the number this row already holds."""
+        value = row.get(self.col)
+        if isinstance(value, int) and value >= self.first:
+            self.taken.add(value)
+
+    def fill(self, row: Row) -> None:
+        if self.col in row:
+            return
+        value = self.next_free[self.sequence]
+        while value in self.taken:
+            value += 1
+        row[self.col] = TYPES["int"].validate(value)
+        self.taken.add(value)
+        self.next_free[self.sequence] = value + 1
 
 
 @dataclass(frozen=True)
@@ -363,9 +405,7 @@ class Sequence:
     def next(self) -> int:
         """Advance the counter and return its next value.
 
-        The bare counter: it does not look at any table, so after a
-        set() back it can return a value a row already holds.
-        """
+        It looks at no table, so after a set() back it can repeat a value."""
         last_value, is_called = self._db._read_sequence(self._name)
         value = last_value + 1 if is_called else last_value
         TYPES["int"].validate(value)
@@ -396,14 +436,23 @@ class Query:
     _table: str
     # kind ("inner", "left", or "full"), the table, and the two columns to compare
     _joins: tuple[tuple[str, Any, Any], ...] = ()
-    _filters: tuple[tuple[str, str, Any], ...] = ()
+    _filters: tuple[Condition, ...] = ()
     _select: tuple[str, ...] | None = None
     _order_by: tuple[tuple[str, str, str], ...] = ()
     _limit: int | None = None
     _offset: int | None = None
     _group_by: tuple[str, ...] = ()
     _aggregates: NamedAggregates = ()
-    _having: tuple[tuple[str, str, Any], ...] = ()
+    _having: tuple[Condition, ...] = ()
+
+    if not TYPE_CHECKING:  # or a type checker would accept any name
+
+        def __getattr__(self, name: str) -> Any:
+            # Python would suggest where(), which would make an OR an AND.
+            if name.startswith("or_") or name.endswith("_any"):
+                message = f"Query has no {name}(); for OR, write .where(any_of(...))"
+                raise AttributeError(message, name=name, obj=None)
+            raise AttributeError(f"Query has no {name}()", name=name, obj=self)
 
     def _table_path(self) -> Path:
         return self._db.data_dir / f"{self._table}.csv"
@@ -429,15 +478,15 @@ class Query:
     def select(self, *columns: str) -> Query:
         return replace(self, _select=columns)
 
-    def where(self, column: str, op: str, value: Any) -> Query:
-        stored = (
-            tuple(value)
-            if isinstance(value, (list, set, frozenset))
-            else value
-        )
-        return replace(
-            self, _filters=self._filters + ((column, op, stored),)
-        )
+    @overload
+    def where(self, column: str, op: str, value: Any, /) -> Query: ...
+    @overload
+    def where(self, group: AnyOf | AllOf, /) -> Query: ...
+    def where(self, *condition: Any) -> Query:
+        """Keep the rows that match a column, an operator and a value, or one
+        any_of() or all_of(). Each further where() must match too."""
+        added = one_condition("where", condition)
+        return replace(self, _filters=(*self._filters, added))
 
     def group_by(self, *columns: str) -> Query:
         """Group the rows read by one or more columns, the group key, so the
@@ -471,18 +520,15 @@ class Query:
                 )
         return replace(self, _aggregates=(*self._aggregates, *aggs.items()))
 
-    def having(self, column: str, op: str, value: Any) -> Query:
-        """Add a filter on the grouped rows, as where() filters the rows
-        read: it names the group key or an aggregate, e.g.
-        .having("book_count", ">=", 2)."""
-        stored = (
-            tuple(value)
-            if isinstance(value, (list, set, frozenset))
-            else value
-        )
-        return replace(
-            self, _having=self._having + ((column, op, stored),)
-        )
+    @overload
+    def having(self, column: str, op: str, value: Any, /) -> Query: ...
+    @overload
+    def having(self, group: AnyOf | AllOf, /) -> Query: ...
+    def having(self, *condition: Any) -> Query:
+        """Filter the grouped rows as where() filters the rows read, naming
+        the group key or an aggregate, e.g. .having("book_count", ">=", 2)."""
+        added = one_condition("having", condition)
+        return replace(self, _having=(*self._having, added))
 
     def order_by(
         self, column: str, direction: str = "asc", *, nulls: str = "last"
@@ -527,7 +573,7 @@ class Query:
         normalized = self._validate_order_by_shape()
         for col, _, _ in normalized:
             if col not in columns:
-                raise ValueError(f"Unknown column: {col}")
+                raise unknown_column(col, columns)
         return normalized
 
     def _validate_bound(self, name: str, value: int | None) -> int | None:
@@ -539,46 +585,10 @@ class Query:
             raise ValueError(f"{name}() requires a non-negative int")
         return value
 
-    @staticmethod
-    def _format_sql_predicates(
-        predicates: tuple[tuple[str, str, Any], ...],
-        params: list[Any],
-        expr_map: dict[str, str] | None = None,
-    ) -> str:
-        clauses: list[str] = []
-        for col, raw_op, val in predicates:
-            op = validate_filter_shape(col, raw_op, val)
-            lhs = expr_map.get(col, col) if expr_map else col
-            if op in NULL_OPERATORS:
-                clauses.append(
-                    f"{lhs} IS NULL" if op == "is" else f"{lhs} IS NOT NULL"
-                )
-            elif op in DISTINCT_OPERATORS:
-                clauses.append(f"{lhs} {op.upper()} ?")
-                params.append(val)
-            elif op in SET_OPERATORS:
-                if not val:
-                    clauses.append("1 = 0" if op == "in" else "1 = 1")
-                else:
-                    marks = ", ".join("?" for _ in val)
-                    clauses.append(f"{lhs} {op.upper()} ({marks})")
-                    params.extend(val)
-            elif op in PATTERN_OPERATORS:
-                clauses.append(f"{lhs} {op.upper()} ?")
-                params.append(val)
-            else:
-                clauses.append(f"{lhs} {op} ?")
-                params.append(val)
-        return " AND ".join(clauses)
-
     def sql(self, *, count: bool = False) -> tuple[str, list[Any]]:
         """Format this query as a SELECT and its parameters, for reading.
 
-        Like .all(), it needs .select(...) unless count=True. Nothing runs
-        the result. Table and column names are written as given, not checked
-        against _structure.csv or quoted, so a name that is an SQL keyword,
-        such as table or order, makes SQL that PostgreSQL and SQLite reject.
-        """
+        Names are not quoted, so one that is an SQL keyword will not run."""
         join_words = {
             "inner": "JOIN",
             "left": "LEFT JOIN",
@@ -610,17 +620,19 @@ class Query:
             parts = [f"SELECT {cols} FROM {source}"]
 
         params: list[Any] = []
+
+        def mark(value: Any) -> str:
+            params.append(value)
+            return "?"
+
         if self._filters:
-            parts.append(
-                "WHERE " + self._format_sql_predicates(self._filters, params)
-            )
+            filters = check_conditions(self._filters, None)
+            parts.append("WHERE " + format_conditions(filters, mark))
         if self._group_by:
             parts.append("GROUP BY " + ", ".join(self._group_by))
         if self._having:
-            parts.append(
-                "HAVING "
-                + self._format_sql_predicates(self._having, params, agg_exprs)
-            )
+            having = check_conditions(self._having, None)
+            parts.append("HAVING " + format_conditions(having, mark, agg_exprs))
         if order_terms:
             terms = ", ".join(
                 f"{col} {direction.upper()} NULLS {nulls.upper()}"
@@ -652,10 +664,7 @@ class Query:
     def _resolve_joins(self, schemas: dict[str, _TableSchema]) -> tuple[Join, ...]:
         """Check each join against the tables that exist, in the order given.
 
-        A table is in a query once, so there are no self-joins. Each join
-        compares one column of its own table with one column of a table
-        already in the query, and the two share a type.
-        """
+        A table is in a query once, so there are no self-joins."""
         in_query = [self._table]
         joins: list[Join] = []
         for kind, table, on in self._validate_joins_shape():
@@ -678,7 +687,8 @@ class Query:
             for name in (outer_col, inner_col):
                 owner, _, col = name.partition(".")
                 if col not in schemas[owner].columns:
-                    raise ValueError(f"Unknown column: {name}")
+                    known = (f"{owner}.{each}" for each in schemas[owner].columns)
+                    raise unknown_column(name, known)
                 types.append(schemas[owner].columns[col].col_type.name)
             if types[0] != types[1]:
                 raise TypeError(
@@ -705,13 +715,13 @@ class Query:
             return
         agg_names = dict(self._aggregates)
         input_names = (
-            *(col for col, _, _ in self._filters),
+            *condition_columns(self._filters),
             *self._group_by,
             *(agg.column for _, agg in self._aggregates if agg.column != "*"),
         )
         post_names = (
             *(self._select or ()),
-            *(col for col, _, _ in self._having),
+            *condition_columns(self._having),
             *(col for col, _, _ in self._order_by),
         )
         for name in input_names:
@@ -772,7 +782,7 @@ class Query:
         seen: set[str] = set()
         for col in selected:
             if col not in columns:
-                raise ValueError(f"Unknown column: {col}")
+                raise unknown_column(col, columns)
             if col in seen:
                 raise ValueError(f"Duplicate column in select(): {col}")
             seen.add(col)
@@ -797,18 +807,18 @@ class Query:
             return columns
         for col in self._group_by:
             if col not in columns:
-                raise ValueError(f"Unknown column: {col}")
+                raise unknown_column(col, columns)
         for name, agg in self._aggregates:
             if name in self._group_by:
                 raise ValueError(
                     f"Aggregate name {name!r} collides with group_by() column"
                 )
             if agg.column != "*" and agg.column not in columns:
-                raise ValueError(f"Unknown column: {agg.column}")
+                raise unknown_column(agg.column, columns)
         output = grouped_columns(columns, self._group_by, self._aggregates)
         names = (
             *(self._select or ()),
-            *(col for col, _, _ in self._having),
+            *condition_columns(self._having),
             *(col for col, _, _ in self._order_by),
         )
         for name in names:
@@ -818,11 +828,6 @@ class Query:
                     f"in aggregate()"
                 )
         return output
-
-    def _validate_filters(
-        self, columns: dict[str, ColumnDef]
-    ) -> tuple[Predicate, ...]:
-        return validate_filters(columns, self._filters)
 
     def _require_mutable(self) -> None:
         if self._table in SYSTEM_TABLES:
@@ -852,20 +857,15 @@ class Query:
 
     def _validate_update_values(
         self, schema: _TableSchema, values: dict[str, Any]
-    ) -> tuple[
-        dict[str, CellValue | None], tuple[tuple[str, tuple[str, ...]], ...]
-    ]:
+    ) -> tuple[dict[str, CellValue | None], list[_SeenKeys]]:
+        """The checked values, and the keys that they could make repeat."""
         normalized = self._db._validate(schema.columns, values)
-        all_keys = (
-            ("primary key", schema.primary_key),
-            *(("unique key", cols) for cols in schema.unique),
-        )
-        key_checks = tuple(
-            (label, cols)
-            for label, cols in all_keys
-            if any(col in normalized for col in cols)
-        )
-        return normalized, key_checks
+        keys = [
+            key
+            for key in schema.fresh_keys()
+            if any(col in normalized for col in key.columns)
+        ]
+        return normalized, keys
 
     def _plan_read(
         self, method: str, *, limit_override: int | None = None
@@ -874,9 +874,9 @@ class Query:
         joins = self._resolve_joins(schemas)
         self._require_qualified()
         columns = joined_columns(self._table, schema.columns, joins)
-        filters = self._validate_filters(columns)
+        filters = check_conditions(self._filters, columns)
         output = self._output_columns(columns)
-        having = validate_filters(output, self._having)
+        having = check_conditions(self._having, output)
         selected = self._resolve_select(output, method)
         order_terms = self._validate_order_by(output)
         limit_val = self._validate_bound("limit", self._limit)
@@ -908,7 +908,7 @@ class Query:
         joins = self._resolve_joins(schemas)
         self._require_qualified()
         columns = joined_columns(self._table, schema.columns, joins)
-        filters = self._validate_filters(columns)
+        filters = check_conditions(self._filters, columns)
         return build_count_plan(
             path=self._table_path(),
             table=self._table,
@@ -925,10 +925,7 @@ class Query:
         schemas, schema = self._resolve_catalog()
         row = self._db._prepare_row(schema, values)
         [row] = self._db._check_and_fill(schemas, self._table, [row])
-        with open(
-            self._table_path(), "a", newline="", encoding="utf-8"
-        ) as f:
-            write_csv_row(f, _encode_row(schema.columns, row))
+        append_csv_rows(self._table_path(), [_encode_row(schema.columns, row)])
         return row
 
     def insert_many(self, rows: Iterable[dict[str, Any]]) -> int:
@@ -949,12 +946,10 @@ class Query:
         if not prepared:
             return 0
         prepared = self._db._check_and_fill(schemas, self._table, prepared)
-        with open(
-            self._table_path(), "a", newline="", encoding="utf-8"
-        ) as f:
-            write_csv_rows(
-                f, (_encode_row(schema.columns, row) for row in prepared)
-            )
+        append_csv_rows(
+            self._table_path(),
+            (_encode_row(schema.columns, row) for row in prepared),
+        )
         return len(prepared)
 
     def copy_from_csv(self, path: str | Path) -> int:
@@ -993,11 +988,9 @@ class Query:
     def explain(
         self, *, analyze: bool = False, count: bool = False
     ) -> str:
-        """Build and format the query plan (runs and times it if analyze=True).
+        """Format the query plan, after running and timing it if analyze=True.
 
-        Without analyze, reads _structure.csv to validate and build the plan
-        without opening the table CSV file.
-        """
+        Without analyze, no table's own file is opened."""
         plan = (
             self._plan_count("explain(count=True)")
             if count
@@ -1019,15 +1012,14 @@ class Query:
         if not values:
             raise ValueError("update() requires at least one column value")
         schemas, schema = self._resolve_catalog()
-        filters = self._validate_filters(schema.columns)
-        checks = prepare_checks(schema.columns, filters)
-        normalized, key_checks = self._validate_update_values(schema, values)
+        filters = check_conditions(self._filters, schema.columns)
+        normalized, keys = self._validate_update_values(schema, values)
         return self._db._update_or_delete(
             schemas,
             self._table,
-            lambda row: row_matches(row, checks),
+            matcher(filters, schema.columns),
             normalized,
-            key_checks,
+            keys,
         )
 
     def update_all(self, /, **values: Any) -> int:
@@ -1043,13 +1035,13 @@ class Query:
                 "update_all() requires at least one column value"
             )
         schemas, schema = self._resolve_catalog()
-        normalized, key_checks = self._validate_update_values(schema, values)
+        normalized, keys = self._validate_update_values(schema, values)
         return self._db._update_or_delete(
             schemas,
             self._table,
             lambda _row: True,
             normalized,
-            key_checks,
+            keys,
         )
 
     def delete(self) -> int:
@@ -1061,10 +1053,9 @@ class Query:
                 "use .delete_all() to delete every row"
             )
         schemas, schema = self._resolve_catalog()
-        filters = self._validate_filters(schema.columns)
-        checks = prepare_checks(schema.columns, filters)
+        filters = check_conditions(self._filters, schema.columns)
         return self._db._update_or_delete(
-            schemas, self._table, lambda row: row_matches(row, checks)
+            schemas, self._table, matcher(filters, schema.columns)
         )
 
     def delete_all(self) -> int:
@@ -1155,7 +1146,7 @@ class BIDBMS:
         normalized: dict[str, CellValue | None] = {}
         for col, val in values.items():
             if col not in columns:
-                raise ValueError(f"Unknown column: {col}")
+                raise unknown_column(col, columns)
             col_def = columns[col]
             if val is None:
                 if not col_def.nullable:
@@ -1194,111 +1185,54 @@ class BIDBMS:
         table: str,
         rows: list[Row],
     ) -> list[Row]:
-        """Check the new rows' keys and fill sequence defaults, reading the
-        table once, then check their foreign keys and return the rows in
-        column order.
+        """Check the new rows' keys and fill the columns left to a sequence.
 
-        A sequence default hands out the next free number at or after its
-        sequence's next candidate. The read that checks keys also collects
-        the numbers its column already holds at or above that candidate, and
-        filling skips those. Nothing is written until every check passes,
-        and the sequence is written before rows are appended, so a crash in
-        between leaves a gap, never a repeated number.
-        """
+        The counter is saved before the rows, so a crash leaves a gap, not a repeat."""
         schema = schemas[table]
-        path = self.data_dir / f"{table}.csv"
-        checks: list[tuple[str, tuple[str, ...]]] = [
-            ("primary key", schema.primary_key),
-            *(("unique key", cols) for cols in schema.unique),
-        ]
-        # Keys whose columns are all given (including static defaults). A key
-        # containing a sequence-filled column is unique by how filling picks.
-        incoming: list[set[tuple[CellValue | None, ...]]] = [
-            set() for _ in checks
-        ]
+        keys = schema.fresh_keys()
         for row in rows:
-            for idx, (label, cols) in enumerate(checks):
-                if not all(col in row for col in cols):
-                    continue
-                key = _key_values(row, cols)
-                if label == "unique key" and any(v is None for v in key):
-                    continue
-                if key in incoming[idx]:
-                    raise IntegrityError(
-                        f"Duplicate {label}: {_format_key(cols, key)}"
-                    )
-                incoming[idx].add(key)
-
-        to_fill = [
-            col
-            for col, col_def in schema.columns.items()
-            if col_def.sequence_default is not None
-            and any(col not in r for r in rows)
-        ]
-        counters: dict[str, int] = {}
-        for col in to_fill:
-            seq = schema.columns[col].sequence_default
-            assert seq is not None
-            if seq not in counters:
-                last_value, is_called = self._read_sequence(seq)
-                counters[seq] = last_value + 1 if is_called else last_value
-        # Numbers a default must skip: those supplied in this batch, and,
-        # from the read below, those the table holds at or above the candidate.
-        taken: dict[str, set[int]] = {
-            col: {
-                int(r[col])
-                for r in rows
-                if col in r and r[col] is not None
-            }
-            for col in to_fill
-        }
-
-        thresholds: list[tuple[str, int]] = []
-        for col in to_fill:
-            seq = schema.columns[col].sequence_default
-            assert seq is not None
-            thresholds.append((col, counters[seq]))
-        if any(incoming) or to_fill:
-            for existing in self._scan(path, schema.columns):
-                for idx, (label, cols) in enumerate(checks):
-                    if not incoming[idx]:
-                        continue
-                    key = _key_values(existing, cols)
-                    if label == "unique key" and any(v is None for v in key):
-                        continue
-                    if key in incoming[idx]:
-                        raise IntegrityError(
-                            f"Duplicate {label}: {_format_key(cols, key)}"
-                        )
-                for col, candidate in thresholds:
-                    existing_val = existing[col]
-                    if existing_val is not None:
-                        assert isinstance(existing_val, int)
-                        if existing_val >= candidate:
-                            taken[col].add(existing_val)
-
-        last_assigned: dict[str, int] = {}
+            for key in keys:
+                # A key left to a sequence is made unique by how it is filled.
+                if all(col in row for col in key.columns):
+                    key.add(row)
+        fills = self._sequence_fills(schema, rows)
+        for row in rows:
+            for fill in fills:
+                fill.skip(row)
+        keys = [key for key in keys if key.values]
+        if keys or fills:
+            for existing in self._scan(self.data_dir / f"{table}.csv", schema.columns):
+                for key in keys:
+                    key.check(existing)
+                for fill in fills:
+                    fill.skip(existing)
         filled: list[Row] = []
         for row in rows:
-            row = dict(row)
-            for col in to_fill:
-                if col in row:
-                    continue
-                seq = schema.columns[col].sequence_default
-                assert seq is not None
-                value = counters[seq]
-                while value in taken[col]:
-                    value += 1
-                TYPES["int"].validate(value)
-                row[col] = value
-                taken[col].add(value)
-                last_assigned[seq] = value
-                counters[seq] = value + 1
+            for fill in fills:
+                fill.fill(row)
             filled.append({col: row[col] for col in schema.columns})
         self._check_referenced(schemas, table, filled)
-        for seq, last_value in last_assigned.items():
-            self._write_sequence(seq, last_value, True)
+        for fill in fills:
+            if fill.next_free[fill.sequence] != fill.first:
+                last_value = fill.next_free[fill.sequence] - 1
+                self._write_sequence(fill.sequence, last_value, True)
         return filled
+
+    def _sequence_fills(
+        self, schema: _TableSchema, rows: list[Row]
+    ) -> list[_SequenceFill]:
+        """One for each column that some row leaves to its sequence."""
+        next_free: dict[str, int] = {}
+        fills: list[_SequenceFill] = []
+        for col, col_def in schema.columns.items():
+            sequence = col_def.sequence_default
+            if sequence is None or all(col in row for row in rows):
+                continue
+            if sequence not in next_free:
+                last_value, is_called = self._read_sequence(sequence)
+                next_free[sequence] = last_value + 1 if is_called else last_value
+            fills.append(_SequenceFill(col, sequence, next_free))
+        return fills
 
     def _check_referenced(
         self,
@@ -1307,11 +1241,7 @@ class BIDBMS:
         rows: list[Row],
     ) -> None:
         """Refuse a foreign key value that is no row's primary key in the
-        referenced table, reading that table once.
-
-        The rows are new rows, or the one set of values an update writes.
-        A NULL foreign key points at no row, so it is not checked.
-        """
+        referenced table. A NULL points at no row, so it is not checked."""
         for fk in schemas[table].foreign_keys:
             wanted = {
                 row[fk.column] for row in rows if row.get(fk.column) is not None
@@ -1338,11 +1268,8 @@ class BIDBMS:
         table: str,
         released: set[CellValue | None],
     ) -> None:
-        """Refuse to delete a row, or change its primary key, while a
-        foreign key in a referencing table holds that key.
-
-        released holds the primary keys the write takes away.
-        """
+        """Refuse to take away the released primary keys while a foreign key in
+        another table still holds one."""
         if not released:
             return
         for ref_table, schema in schemas.items():
@@ -1365,15 +1292,10 @@ class BIDBMS:
         table: str,
         matches: Callable[[Row], bool],
         updates: dict[str, CellValue | None] | None = None,
-        key_checks: tuple[tuple[str, tuple[str, ...]], ...] = (),
+        keys: Iterable[_SeenKeys] = (),
     ) -> int:
         """Rewrite a table with its matching rows updated, or deleted when
-        updates is None, and refuse a change that breaks a foreign key.
-
-        Both foreign key checks run after the new file is written and before
-        it replaces the table, so a refused write changes nothing and a
-        repeated key is reported before a broken foreign key.
-        """
+        updates is None. A refused write leaves the table as it was."""
         schema = schemas[table]
         referenced = any(
             fk.ref_table == table
@@ -1399,7 +1321,7 @@ class BIDBMS:
             schema.columns,
             matches,
             updates,
-            key_checks,
+            keys,
             on_change if referenced else None,
             before_replace,
         )
@@ -1448,22 +1370,15 @@ class BIDBMS:
         columns: dict[str, ColumnDef],
         matches: Callable[[Row], bool],
         updates: dict[str, CellValue | None] | None = None,
-        key_checks: tuple[tuple[str, tuple[str, ...]], ...] = (),
+        keys: Iterable[_SeenKeys] = (),
         on_change: Callable[[Row, Row | None], None] | None = None,
         before_replace: Callable[[int], None] | None = None,
     ) -> int:
         """Write the table to a new file and put it in the table's place.
 
-        on_change is called with each matching row and the row that replaces
-        it, None for a delete. before_replace is called with how many rows
-        matched once the new file is whole; if it raises, the table is left
-        as it was.
-        """
+        before_replace runs once the new file is whole, and stops it by raising."""
         tmp_path: Path | None = None
         count = 0
-        seen: list[set[tuple[CellValue | None, ...]]] = [
-            set() for _ in key_checks
-        ]
         try:
             with tempfile.NamedTemporaryFile(
                 "w",
@@ -1476,27 +1391,18 @@ class BIDBMS:
             ) as out:
                 tmp_path = Path(out.name)
                 write_csv_row(out, columns)
-                for row in self._scan(path, columns):
-                    if matches(row):
+                for old in self._scan(path, columns):
+                    row = old
+                    if matches(old):
                         count += 1
-                        changed = None if updates is None else {**row, **updates}
+                        changed = None if updates is None else {**old, **updates}
                         if on_change is not None:
-                            on_change(row, changed)
+                            on_change(old, changed)
                         if changed is None:
                             continue
                         row = changed
-                    for idx, (label, cols) in enumerate(key_checks):
-                        key = _key_values(row, cols)
-                        if label == "unique key" and any(
-                            v is None for v in key
-                        ):
-                            continue
-                        if key in seen[idx]:
-                            raise IntegrityError(
-                                f"Duplicate {label}: "
-                                f"{_format_key(cols, key)}"
-                            )
-                        seen[idx].add(key)
+                    for key in keys:
+                        key.add(row)
                     write_csv_row(out, _encode_row(columns, row))
                 out.flush()
             if before_replace is not None:
@@ -1535,11 +1441,10 @@ class BIDBMS:
         path = self.data_dir / f"{SEQUENCES}.csv"
         if any(row["name"] == name for row in self._scan(path, SEQUENCE_COLUMNS)):
             raise ValueError(f"Sequence already exists: {name}")
-        with open(path, "a", newline="", encoding="utf-8") as f:
-            write_csv_row(
-                f,
-                [name, TYPES["int"].to_csv(start), TYPES["bool"].to_csv(False)],
-            )
+        append_csv_rows(
+            path,
+            [[name, TYPES["int"].to_csv(start), TYPES["bool"].to_csv(False)]],
+        )
         return Sequence(self, name)
 
     def sequence(self, name: str) -> Sequence:
@@ -1560,8 +1465,7 @@ class BIDBMS:
         resolved = _resolve_columns(columns)
         pk_cols = _normalize_key("primary_key", primary_key, resolved)
         unique_cols = _normalize_unique(unique, resolved)
-        # A primary key filled from a sequence is unique because of the
-        # sequence, so it says nothing about whether the data repeats.
+        # A sequence always makes a new key, so on its own it lets a row repeat.
         filled_pk = (
             len(pk_cols) == 1
             and resolved[pk_cols[0]].sequence_default is not None
@@ -1596,44 +1500,40 @@ class BIDBMS:
         path = self.data_dir / f"{table}.csv"
         with open(path, "x", newline="", encoding="utf-8") as f:
             write_csv_row(f, resolved)
-        structure = self.data_dir / f"{STRUCTURE}.csv"
-        with open(structure, "a", newline="", encoding="utf-8") as f:
-            write_csv_rows(
-                f,
-                (
-                    [
-                        table,
-                        col,
-                        col_def.col_type.name,
-                        TYPES["bool"].to_csv(col_def.nullable),
-                        _format_default(col_def),
-                    ]
-                    for col, col_def in resolved.items()
-                ),
-            )
+        append_csv_rows(
+            self.data_dir / f"{STRUCTURE}.csv",
+            (
+                [
+                    table,
+                    col,
+                    col_def.col_type.name,
+                    TYPES["bool"].to_csv(col_def.nullable),
+                    _format_default(col_def),
+                ]
+                for col, col_def in resolved.items()
+            ),
+        )
         table_keys: list[tuple[str, tuple[str, ...], _ForeignKey | None]] = [
             ("primary", pk_cols, None),
             *(("unique", cols, None) for cols in unique_cols),
             *(("foreign", (fk.column,), fk) for fk in fks),
         ]
-        keys = self.data_dir / f"{KEYS}.csv"
-        with open(keys, "a", newline="", encoding="utf-8") as f:
-            write_csv_rows(
-                f,
-                (
-                    [
-                        table,
-                        str(number),
-                        kind,
-                        str(position),
-                        col,
-                        fk.ref_table if fk else None,
-                        fk.ref_column if fk else None,
-                    ]
-                    for number, (kind, key, fk) in enumerate(table_keys, start=1)
-                    for position, col in enumerate(key, start=1)
-                ),
-            )
+        append_csv_rows(
+            self.data_dir / f"{KEYS}.csv",
+            (
+                [
+                    table,
+                    str(number),
+                    kind,
+                    str(position),
+                    col,
+                    fk.ref_table if fk else None,
+                    fk.ref_column if fk else None,
+                ]
+                for number, (kind, key, fk) in enumerate(table_keys, start=1)
+                for position, col in enumerate(key, start=1)
+            ),
+        )
 
     def table(self, table: str) -> Query:
         return Query(self, table)

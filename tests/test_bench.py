@@ -66,14 +66,12 @@ class TestBench(unittest.TestCase):
             wrong,
             {
                 ("wrong-lookup", "find_by_key"),
-                # an insert and an update are read back, so a lookup that
-                # finds nothing fails them too, and the insert isn't undone
+                # a write is read back, so a lookup that finds nothing fails it too
                 ("wrong-lookup", "insert_one"),
                 ("wrong-lookup", "update_one"),
                 ("wrong-lookup", "check_after"),
                 ("takes-duplicates", "insert_duplicate"),
-                # the duplicate it took is then updated and deleted along with
-                # the row, and the table no longer matches after the writes
+                # the duplicate is then changed along with the row
                 ("takes-duplicates", "update_one"),
                 ("takes-duplicates", "delete_one"),
                 ("takes-duplicates", "check_after"),

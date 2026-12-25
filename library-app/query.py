@@ -1,4 +1,4 @@
-from bidbms import BIDBMS, fn
+from bidbms import BIDBMS, any_of, fn
 
 db = BIDBMS("../data")
 authors = db.table("authors")
@@ -171,6 +171,23 @@ for row in reads_by_book.all():
         f"  - {row['books.title']}: {row['attempts']} attempts, "
         f"{row['finishes']} finished, {pages} pages read"
     )
+
+# 8. A search box: the word can be in the title or in the author's name (OR)
+word = "ell"
+found = (
+    books.join("authors", on=("books.author_id", "authors.id"))
+    .where(
+        any_of(
+            ("books.title", "ilike", f"%{word}%"),
+            ("authors.name", "ilike", f"%{word}%"),
+        )
+    )
+    .order_by("books.title")
+    .select("books.title", "authors.name")
+)
+print(f"\nBooks with {word!r} in the title or the author's name:")
+for row in found.all():
+    print(f"  - {row['books.title']}, by {row['authors.name']}")
 
 print("\nQuery plan (EXPLAIN ANALYZE):")
 print(finished_reads_by_author.explain(analyze=True))

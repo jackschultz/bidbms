@@ -101,6 +101,16 @@ A read can join tables, and a join is an inner join unless it says `left`:
           "where": [["loans.id", "is", null]]}}
 ```
 
+The filters in a `where` or a `having` must all match, and a group in place of
+a filter needs any one, or every one, of its own:
+
+```json
+{"read": {"table": "loans",
+          "where": [["returned_at", "is", null],
+                    {"any_of": [["friend_id", "=", 2],
+                                {"all_of": [["id", ">", 3], ["id", "<", 6]]}]}]}}
+```
+
 A read can group its rows. `aggregate` names each aggregate with a
 `[function, column]` pair, and `having` filters the groups by a group key
 column or an aggregate's name:
@@ -111,7 +121,7 @@ column or an aggregate's name:
           "having": [["book_count", ">=", 2]]}}
 ```
 
-A case needs every type its answers hold, not only its tables' types: `sum`
+A case needs every type its answers and its `having` hold, not only its tables' types: `sum`
 of an `int` column answers a `decimal`, so SQLite, which has no decimal type,
 leaves that case out.
 

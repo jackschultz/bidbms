@@ -1,13 +1,4 @@
-"""Run cases on engines and judge each answer against its reference.
-
-A case run on an engine has one of five results:
-
-    same          every step answered as the reference did
-    listed        it differed only in ways differences.py lists
-    not built     the engine lacks a feature the case needs
-    no reference  the reference cannot run the case
-    fail          anything else
-"""
+"""Run cases on engines and judge each answer against its reference."""
 
 from __future__ import annotations
 
@@ -55,8 +46,10 @@ def load_cases(folder: Path = CASES) -> list[Case]:
         raw = json.loads(path.read_text(encoding="utf-8"))
         # a file's own tables and rows are what each of its cases starts from
         shared = {k: raw[k] for k in ("tables", "rows") if k in raw}
-        for one in raw["cases"] if "cases" in raw else [raw]:
-            cases.append(Case.from_json({**shared, **one}, area=path.stem))
+        cases.extend(
+            Case.from_json({**shared, **one}, area=path.stem)
+            for one in raw.get("cases", [raw])
+        )
     names = [c.name for c in cases]
     twice = sorted({n for n in names if names.count(n) > 1})
     if twice:
@@ -122,7 +115,7 @@ def judge(
         return verdict("fail", f"{got[0]!r}, and the reference {want[0]!r}")
     tables = case.by_name
     listed: list[str] = []
-    for (n, step), mine, theirs in zip(steps, got, want):
+    for (n, step), mine, theirs in zip(steps, got, want, strict=True):
         how, sorted_by = how_to_compare(step, tables)
         differs = same(mine, theirs, how, sorted_by)
         if differs is None:
@@ -139,12 +132,8 @@ def judge(
 
 
 def check_printed(case: Case, engine: Engine, sql: Engine) -> Verdict | None:
-    """Run the SQL an engine prints for each read on a SQL engine.
-
-    Both hold the same rows, so the printed SQL must answer what the engine
-    itself answered. None when the engine prints no SQL or either cannot
-    run the case.
-    """
+    """Run the SQL an engine prints on a SQL engine holding the same rows, and
+    expect the engine's own answer. None when there is nothing to run."""
     if not hasattr(engine, "printed") or not hasattr(sql, "run_printed"):
         return None
     needs = case.needs()

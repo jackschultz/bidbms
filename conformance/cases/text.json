@@ -32,6 +32,19 @@
   {"name": "like_reaches_across_a_line_break", "steps": [
     {"read": {"table": "people", "where": [["name", "like", "two%lines"]]}},
     {"read": {"table": "people", "where": [["name", "like", "two_lines"]]}}]},
+  {"name": "like_with_more_than_one_percent_sign",
+   "about": "Each % takes any run of characters, none included, and two parts never share a letter: a%a needs two. The last pattern has 12 parts against 80 letters, which a matcher that tries every way to split them never finishes.",
+   "tables": [{"name": "words", "primary_key": ["id"], "columns": [{"name": "id", "type": "int"}, {"name": "word", "type": "text"}]}],
+   "rows": {"words": [[1, "a"], [2, "aa"], [3, "aab"], [4, "ab"], [5, "abab"], [6, "aXbab"], [7, ""], [8, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]]},
+   "steps": [
+    {"read": {"table": "words", "where": [["word", "like", "%ab%ab"]]}},
+    {"read": {"table": "words", "where": [["word", "like", "a%a"]]}},
+    {"read": {"table": "words", "where": [["word", "like", "%aab"]]}},
+    {"read": {"table": "words", "where": [["word", "like", "%a_b"]]}},
+    {"read": {"table": "words", "where": [["word", "like", "_%_"]]}},
+    {"read": {"table": "words", "where": [["word", "like", "%%"]]}},
+    {"read": {"table": "words", "where": [["word", "like", "a%b%"]]}},
+    {"read": {"table": "words", "where": [["word", "like", "%a%a%a%a%a%a%a%a%a%a%a%a%b"]]}}]},
   {"name": "ilike_ignores_case_in_ascii", "steps": [
     {"read": {"table": "people", "where": [["name", "ilike", "a%"]]}},
     {"read": {"table": "people", "where": [["name", "ilike", "ZOLA"]]}}]},

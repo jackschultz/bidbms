@@ -1,14 +1,4 @@
-"""What "the same answer" means, as written rules.
-
-Two engines can both be right and answer with different lists: SQL leaves the
-order of tied rows open. So a read is compared in one of two ways. Where its
-order leaves no ties, the two answers are one list and must match row for row.
-Otherwise they are bags: the same rows, as many times each, in any order, and
-the columns the read sorted by must still run in the same order in both.
-
-A value is the same when its type and its value are: True is not 1, and the
-decimal 1.10 is the decimal 1.1.
-"""
+"""What "the same answer" means, as README.md writes it out."""
 
 from __future__ import annotations
 
@@ -57,7 +47,7 @@ def same(
         return _first_difference(got, want)
     if Counter(mine) != Counter(theirs):
         return _bag_difference(got, want)
-    for mine_row, their_row in zip(mine, theirs):
+    for mine_row, their_row in zip(mine, theirs, strict=True):
         if [mine_row[i] for i in sorted_by] != [their_row[i] for i in sorted_by]:
             return (
                 "the same rows, but sorted differently: "
@@ -78,7 +68,7 @@ def _first_difference(got: Rows, want: Rows) -> str:
             f"{len(got.rows)} rows, and the reference {len(want.rows)}: "
             f"{_short(got.rows)}, and the reference {_short(want.rows)}"
         )
-    for n, (mine, theirs) in enumerate(zip(got.rows, want.rows), start=1):
+    for n, (mine, theirs) in enumerate(zip(got.rows, want.rows, strict=True), start=1):
         if _row_key(mine) != _row_key(theirs):
             return f"row {n} is {mine!r}, and the reference's is {theirs!r}"
     return "the rows differ"

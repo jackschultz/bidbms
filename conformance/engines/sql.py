@@ -1,11 +1,5 @@
-"""SQLite and PostgreSQL: the suite writes its own SQL for both.
-
-The SQL says everything out loud and leaves nothing to a system's defaults:
-every column is named, text sorts by character code, NULLs are placed, and
-LIKE has no escape character. A foreign key says what a delete or an update
-of the row it points at does: both are refused. A default that differs
-between two systems would otherwise show up as a difference between engines.
-"""
+"""SQLite and PostgreSQL. The suite writes its own SQL for both, and leaves
+nothing to a default that could differ between them."""
 
 from __future__ import annotations
 
@@ -24,6 +18,7 @@ from ..shapes import (
     Crashed,
     Delete,
     Filter,
+    Group,
     Insert,
     InsertMany,
     Number,
@@ -40,7 +35,14 @@ from ..shapes import (
 from . import Engine, Unavailable
 
 STEPS = ("insert", "insert_many", "update", "delete", "read", "count")
-QUERY = ("where", "where.in", "where.distinct", "order_by", "order_by.nulls")
+QUERY = (
+    "where",
+    "where.in",
+    "where.distinct",
+    "where.any_of",
+    "order_by",
+    "order_by.nulls",
+)
 SQL_FEATURES = frozenset(
     (
         *STEPS,
@@ -130,7 +132,10 @@ class SqlEngine(Engine):
         sql = self._insert_sql(table.name, table.names)
         with self.together():
             for row in rows:
-                params = [self.to_db(v, c.type) for v, c in zip(row, table.columns)]
+                params = [
+                    self.to_db(v, c.type)
+                    for v, c in zip(row, table.columns, strict=True)
+                ]
                 self.execute(sql, params)
 
     def _insert_sql(self, table: str, columns: Sequence[str]) -> str:
@@ -152,29 +157,31 @@ class SqlEngine(Engine):
         kind_of: Callable[[str], str],
     ) -> tuple[str, list[Any]]:
         """A WHERE or HAVING clause and its parameters, or "" for no filters."""
-        clauses: list[str] = []
         params: list[Any] = []
-        for column, op, value in filters:
+
+        def write(item: Filter) -> str:
+            if isinstance(item, Group):
+                word = " OR " if item.kind == "any_of" else " AND "
+                return "(" + word.join(write(each) for each in item.filters) + ")"
+            column, op, value = item
             ref = ref_of(column)
             kind = kind_of(column)
             if op in SET_OPERATORS:
                 if not value:
-                    clauses.append("1 = 0" if op == "in" else "1 = 1")
-                    continue
-                marks = ", ".join(self.mark for _ in value)
-                clauses.append(f"{ref} {op.upper()} ({marks})")
-                params += [self.to_db(v, kind) for v in value]
-            elif op in ("is", "is not"):
-                clauses.append(f"{ref} {op.upper()} NULL")
-            elif op in ("like", "ilike"):
-                clauses.append(self.like(ref, op))
+                    return "1 = 0" if op == "in" else "1 = 1"
+                params.extend(self.to_db(v, kind) for v in value)
+                return f"{ref} {op.upper()} ({', '.join(self.mark for _ in value)})"
+            if op in ("is", "is not"):
+                return f"{ref} {op.upper()} NULL"
+            if op in ("like", "ilike"):
                 params.append(value)
-            else:
-                clauses.append(f"{ref} {op.upper()} {self.mark}")
-                params.append(self.to_db(value, kind))
-        if not clauses:
+                return self.like(ref, op)
+            params.append(self.to_db(value, kind))
+            return f"{ref} {op.upper()} {self.mark}"
+
+        if not filters:
             return "", params
-        return f" {keyword} " + " AND ".join(clauses), params
+        return f" {keyword} " + " AND ".join(write(item) for item in filters), params
 
     def _where(
         self,
@@ -269,11 +276,7 @@ class SqlEngine(Engine):
         if step.order_by:
             order_parts: list[str] = []
             for c, way, nulls in step.order_by:
-                ref = (
-                    q(c)
-                    if c in agg_exprs
-                    else self._ref(step.table, c, joined)
-                )
+                ref = q(c) if c in agg_exprs else self._ref(step.table, c, joined)
                 order_parts.append(f"{ref} {way.upper()} NULLS {nulls.upper()}")
             sql += " ORDER BY " + ", ".join(order_parts)
         sql += self.paging(step.limit, step.offset)
@@ -282,7 +285,8 @@ class SqlEngine(Engine):
 
     def _rows(self, columns: tuple, types: tuple, rows: list) -> Rows:
         answer = tuple(
-            tuple(self.from_db(v, t) for v, t in zip(row, types)) for row in rows
+            tuple(self.from_db(v, t) for v, t in zip(row, types, strict=True))
+            for row in rows
         )
         return Rows(tuple(columns), tuple(types), answer)
 
@@ -313,7 +317,7 @@ class Sqlite(SqlEngine):
 
     name = "sqlite"
     table_suffix = " STRICT"
-    type_names = {
+    type_names: ClassVar[dict[str, str]] = {
         "int": "INTEGER",
         "text": "TEXT",
         "bool": "INTEGER",
@@ -417,14 +421,11 @@ SQLSTATES = {
 class Postgres(SqlEngine):
     """PostgreSQL through psycopg, in a schema of its own that each case empties.
 
-    Text columns take the pg_c_utf8 collation, which sorts by character code
-    as Python does and follows Unicode for upper and lower case. PostgreSQL
-    has it from version 17. The session's time zone is UTC.
-    """
+    The pg_c_utf8 collation, new in version 17, sorts text as Python does."""
 
     name = "postgresql"
     mark = "%s"
-    type_names = {
+    type_names: ClassVar[dict[str, str]] = {
         "int": "bigint",
         "text": "text COLLATE pg_c_utf8",
         "bool": "boolean",
@@ -442,8 +443,7 @@ class Postgres(SqlEngine):
         self.psycopg = psycopg
         dsn = dsn or os.environ.get("BIDBMS_POSTGRES_DSN") or DEFAULT_DSN
         try:
-            # no prepared statements: cases reuse table names with other columns,
-            # and a statement prepared for one would be wrong for the next
+            # The next case reuses table names, which breaks a prepared statement.
             self.db = psycopg.connect(dsn, autocommit=True, prepare_threshold=None)
         except psycopg.OperationalError as exc:
             # the reason can hold the address, which may be private: leave it out

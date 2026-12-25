@@ -1,23 +1,19 @@
 """The shapes the suite is made of: a table, a step, a case and an outcome.
 
-A case is data, written against the API and not against any engine's code, so
-it can exist before an engine can run it. Every value is a Python value of
-its column's type (int, str, bool, float, Decimal, date, aware datetime, or
-None for NULL), and a case file writes it as JSON by that type.
-"""
+A case is data, so it can exist before an engine can run it."""
 
 from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any, ClassVar
 
 Value = int | str | bool | float | Decimal | date | datetime | None
-Filter = tuple[str, str, Any]  # column, operator, value (a tuple for in / not in)
+Condition = tuple[str, str, Any]  # column, operator, value (a tuple for in / not in)
 Order = tuple[str, str, str]  # column, "asc" or "desc", NULLs "first" or "last"
 
 PYTHON_TYPES: dict[str, type] = {
@@ -46,6 +42,26 @@ OPERATORS = {
     "is not distinct from": "where.distinct",
 }
 SET_OPERATORS = ("in", "not in")
+
+
+@dataclass(frozen=True)
+class Group:
+    """Filters of which any one, or every one, must match."""
+
+    kind: str  # any_of or all_of
+    filters: tuple[Filter, ...]
+
+
+Filter = Condition | Group
+
+
+def conditions_in(filters: Sequence[Filter]) -> Iterator[Condition]:
+    """Every condition in the filters, those inside groups too."""
+    for item in filters:
+        if isinstance(item, Group):
+            yield from conditions_in(item.filters)
+        else:
+            yield item
 
 
 def encode(value: Value, type_name: str) -> Any:
@@ -176,8 +192,12 @@ def _kind_of(tables: Tables, table: str) -> Callable[[str], str]:
 
 def _filters_json(kind_of: Callable[[str], str], filters: tuple[Filter, ...]) -> list:
     """Filters as JSON, each value written by its column's type."""
-    out = []
-    for column, op, value in filters:
+    out: list[Any] = []
+    for item in filters:
+        if isinstance(item, Group):
+            out.append({item.kind: _filters_json(kind_of, item.filters)})
+            continue
+        column, op, value = item
         kind = kind_of(column)
         if op in SET_OPERATORS:
             out.append([column, op, [encode(v, kind) for v in value]])
@@ -189,7 +209,14 @@ def _filters_json(kind_of: Callable[[str], str], filters: tuple[Filter, ...]) ->
 def _filters_from(kind_of: Callable[[str], str], raw: list) -> tuple[Filter, ...]:
     """Filters read from JSON, each value read by its column's type."""
     out: list[Filter] = []
-    for column, op, value in raw:
+    for item in raw:
+        if isinstance(item, dict):
+            ((group, members),) = item.items()
+            if group not in ("any_of", "all_of"):
+                raise ValueError(f"Unknown group {group!r}")
+            out.append(Group(group, _filters_from(kind_of, members)))
+            continue
+        column, op, value = item
         if op not in OPERATORS:
             raise ValueError(f"Unknown operator {op!r}")
         kind = kind_of(column)
@@ -204,7 +231,9 @@ def _filters_from(kind_of: Callable[[str], str], raw: list) -> tuple[Filter, ...
 
 def _filter_needs(filters: tuple[Filter, ...]) -> set[str]:
     needs: set[str] = set()
-    for _, op, value in filters:
+    if any(isinstance(item, Group) for item in filters):
+        needs.add("where.any_of")
+    for _, op, value in conditions_in(filters):
         needs.add(OPERATORS[op])
         values = value if op in SET_OPERATORS else (value,)
         if any(v is None for v in values):
@@ -221,11 +250,7 @@ def _values_from(tables: Tables, table: str, raw: Mapping[str, Any]) -> dict:
 
 
 class Step:
-    """One thing asked of an engine. A new kind of step is a new subclass.
-
-    An engine with no handler for a kind answers "not built", so adding a
-    kind changes no engine that doesn't have it.
-    """
+    """One thing asked of an engine. A new kind of step is a new subclass."""
 
     kind: ClassVar[str]
     writes: ClassVar[bool] = False
@@ -387,11 +412,7 @@ class Aggregate:
 
 @dataclass(frozen=True)
 class Join:
-    """One more table in a read, matched where two columns are equal.
-
-    A left join keeps a row with no match, with NULL in the joined table's
-    columns.
-    """
+    """One more table in a read, matched where two columns are equal."""
 
     table: str
     on: tuple[str, str]
@@ -460,11 +481,7 @@ class Read(Step):
             if not self.joins:
                 return {c.name: c.type for c in tables[self.table].columns}
             joined = (self.table, *(j.table for j in self.joins))
-            return {
-                f"{t}.{c.name}": c.type
-                for t in joined
-                for c in tables[t].columns
-            }
+            return {f"{t}.{c.name}": c.type for t in joined for c in tables[t].columns}
         out = {c: type_of(tables, self.table, c) for c in self.group_by}
         for agg in self.aggregates:
             out[agg.alias] = agg.output_type(tables, self.table)
@@ -616,6 +633,9 @@ class Case:
             if isinstance(step, Read):
                 # an answer can hold a type no table has: SUM of int is decimal
                 needs.update(f"type.{kind}" for kind in step.column_types(tables))
+                kinds = step.post_types(tables)
+                named = (c for c, _, _ in conditions_in(step.having))
+                needs.update(f"type.{kinds[c]}" for c in named)
         return frozenset(needs)
 
     def to_json(self) -> dict[str, Any]:
@@ -630,7 +650,10 @@ class Case:
         out["tables"] = [t.to_json() for t in self.tables]
         out["rows"] = {
             name: [
-                [encode(v, c.type) for v, c in zip(row, tables[name].columns)]
+                [
+                    encode(v, c.type)
+                    for v, c in zip(row, tables[name].columns, strict=True)
+                ]
                 for row in rows
             ]
             for name, rows in self.rows.items()
@@ -720,7 +743,10 @@ def outcome_to_json(outcome: Outcome) -> dict[str, Any]:
             body = {
                 "columns": list(columns),
                 "types": list(types),
-                "rows": [[encode(v, t) for v, t in zip(row, types)] for row in rows],
+                "rows": [
+                    [encode(v, t) for v, t in zip(row, types, strict=True)]
+                    for row in rows
+                ],
             }
             return {"rows": body}
         case Number(count):
@@ -740,7 +766,8 @@ def outcome_from_json(raw: Mapping[str, Any]) -> Outcome:
         case "rows":
             types = tuple(body["types"])
             rows = tuple(
-                tuple(decode(v, t) for v, t in zip(row, types)) for row in body["rows"]
+                tuple(decode(v, t) for v, t in zip(row, types, strict=True))
+                for row in body["rows"]
             )
             return Rows(tuple(body["columns"]), types, rows)
         case "number":

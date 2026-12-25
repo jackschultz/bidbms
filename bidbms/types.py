@@ -4,21 +4,29 @@ from __future__ import annotations
 
 import csv
 import math
+import os
 import re
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import IO, Any
 
-CellValue = int | str | bool | float | Decimal | date | datetime
 
-# Signed 64-bit integer bounds (matching Act 2 Rust i64).
+class IntegrityError(ValueError):
+    """Raised when a write violates a primary key, unique, NOT NULL, or
+    foreign key constraint."""
+
+
+CellValue = int | str | bool | float | Decimal | date | datetime
+Row = dict[str, CellValue | None]
+
+# Signed 64-bit integer bounds.
 INT64_MIN = -(1 << 63)
 INT64_MAX = (1 << 63) - 1
 
-# Fixed 16-byte binary decimal bounds (96-bit unsigned mantissa + scale 0..28,
-# matching rust_decimal::Decimal byte-for-byte in Act 2).
+# 96 bits of digits and a scale of 0 to 28, as in Rust's rust_decimal.
 MAX_DECIMAL_MANTISSA = (1 << 96) - 1
 MAX_DECIMAL_SCALE = 28
 
@@ -32,9 +40,9 @@ class ColumnType:
 
     name: str
     python_type: type
-    validate: Callable[[object], Any]
+    validate: Callable[[object], CellValue]
     to_csv: Callable[[Any], str]
-    from_csv: Callable[[str], Any]
+    from_csv: Callable[[str], CellValue]
 
 
 def _validate_int(val: object) -> int:
@@ -296,15 +304,24 @@ class ColumnDef:
     static_default: CellValue | None = None
 
 
+# Python's csv module stops at 131,072 characters unless told otherwise.
+MAX_CELL_CHARS = (1 << 31) - 1
+
 _CSV_NEEDS_QUOTE = frozenset({",", '"', "\r", "\n"})
 
 
-def format_csv_cell(val: str | None) -> str:
-    """Encode one cell using PostgreSQL's COPY ... CSV rule.
+def unknown_column(name: object, columns: Iterable[str]) -> ValueError:
+    """The error for a name that isn't a column, listing the ones there are:
+    all of them, or only its own table's for a table.column name."""
+    known = list(columns)
+    table = f"{str(name).partition('.')[0]}."
+    listed = [each for each in known if each.startswith(table)] or known
+    return ValueError(f"Unknown column: {name} (columns: {', '.join(listed)})")
 
-    None becomes an unquoted empty cell, empty text becomes "", and all other
-    strings use minimal quoting (quoting only when containing ,, ", \\r, or \\n).
-    """
+
+def format_csv_cell(val: str | None) -> str:
+    """Encode one cell as PostgreSQL's COPY ... CSV does: None is empty, empty
+    text is "", and only a cell that needs quotes gets them."""
     if val is None:
         return ""
     if val == "":
@@ -319,12 +336,25 @@ def write_csv_row(stream: IO[str], cells: Iterable[str | None]) -> None:
     stream.write(",".join(format_csv_cell(c) for c in cells) + "\n")
 
 
-def write_csv_rows(
-    stream: IO[str], rows: Iterable[Iterable[str | None]]
-) -> None:
-    """Write multiple CSV rows using write_csv_row."""
-    for cells in rows:
-        write_csv_row(stream, cells)
+def append_csv_rows(path: Path, rows: Iterable[Iterable[str | None]]) -> None:
+    """Add rows to the end of a table's file, all of them or none: a write that
+    stops part way, as when the disk fills, is cut back off."""
+    size = path.stat().st_size
+    try:
+        with open(path, "a", newline="", encoding="utf-8") as f:
+            for cells in rows:
+                write_csv_row(f, cells)
+    except BaseException:
+        os.truncate(path, size)
+        raise
+
+
+def _csv_reader(stream: IO[str]) -> Any:
+    """Read rows as lists of str, with None for an unquoted empty cell. Its
+    line_num is the line of the file the last row read ends on."""
+    # one setting for the whole process, so another module may have changed it
+    csv.field_size_limit(MAX_CELL_CHARS)
+    return csv.reader(stream, quoting=csv.QUOTE_NOTNULL)
 
 
 def open_csv_rows(
@@ -332,14 +362,10 @@ def open_csv_rows(
     path_name: str,
     expected_columns: Iterable[str],
 ) -> Iterator[list[str | None]]:
-    """Read header-validated CSV rows via csv.QUOTE_NOTNULL with exact column counts.
-
-    Header validation runs eagerly when called so empty tables and open() fail
-    immediately on header mismatch. Uses csv.reader (never DictReader) so
-    truncated rows raise ValueError instead of silently padding with None.
-    """
+    """Check the header now, then read rows one at a time, refusing one of
+    another width."""
     expected = list(expected_columns)
-    reader = csv.reader(stream, quoting=csv.QUOTE_NOTNULL)
+    reader = _csv_reader(stream)
     header = next(reader, None)
     if header != expected:
         raise ValueError(
@@ -348,10 +374,10 @@ def open_csv_rows(
     width = len(expected)
 
     def _rows() -> Iterator[list[str | None]]:
-        for line_num, raw in enumerate(reader, start=2):
+        for raw in reader:
             if len(raw) != width:
                 raise ValueError(
-                    f"{path_name} line {line_num}: "
+                    f"{path_name} line {reader.line_num}: "
                     f"expected {width} columns, got {len(raw)}"
                 )
             yield raw
@@ -364,38 +390,36 @@ def read_csv_import(
     path_name: str,
     columns: dict[str, ColumnDef],
 ) -> list[dict[str, CellValue | None]]:
-    """Parse an external COPY-style CSV (header subset allowed) into typed dicts.
-
-    Uses the same csv.QUOTE_NOTNULL and exact column-count rules as table scans,
-    passing None cells through so insert_many enforces NOT NULL as IntegrityError.
-    """
-    reader = csv.reader(stream, quoting=csv.QUOTE_NOTNULL)
+    """Read a CSV file into typed rows. Its header may name only some columns,
+    and a cell it can't take is reported by file, line and column."""
+    reader = _csv_reader(stream)
     header = next(reader, None)
     if not header:
         raise ValueError(f"{path_name}: missing CSV header row")
     seen: set[str] = set()
-    specs: list[tuple[str, ColumnType]] = []
+    specs: list[tuple[str, ColumnDef]] = []
     for raw_col in header:
         if raw_col is None or raw_col not in columns:
-            raise ValueError(f"Unknown column: {raw_col}")
+            raise unknown_column(raw_col, columns)
         if raw_col in seen:
             raise ValueError(f"Duplicate column in CSV header: {raw_col}")
         seen.add(raw_col)
-        specs.append((raw_col, columns[raw_col].col_type))
+        specs.append((raw_col, columns[raw_col]))
     width = len(specs)
     rows: list[dict[str, CellValue | None]] = []
-    for line_num, raw in enumerate(reader, start=2):
+    for raw in reader:
+        where = f"{path_name} line {reader.line_num}"
         if len(raw) != width:
-            raise ValueError(
-                f"{path_name} line {line_num}: "
-                f"expected {width} columns, got {len(raw)}"
-            )
-        rows.append(
-            {
-                col: None if cell is None else col_type.from_csv(cell)
-                for (col, col_type), cell in zip(specs, raw)
-            }
-        )
+            raise ValueError(f"{where}: expected {width} columns, got {len(raw)}")
+        row: dict[str, CellValue | None] = {}
+        for (col, col_def), cell in zip(specs, raw, strict=True):
+            if cell is None and not col_def.nullable:
+                raise IntegrityError(f"{where}: NOT NULL constraint failed: {col}")
+            try:
+                row[col] = None if cell is None else col_def.col_type.from_csv(cell)
+            except ValueError as exc:
+                raise ValueError(f"{where}: {col}: {exc}") from exc
+        rows.append(row)
     return rows
 
 

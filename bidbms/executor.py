@@ -2,280 +2,34 @@
 
 from __future__ import annotations
 
-import functools
 import operator
-import re
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import IO, Any
+from typing import IO
 
 from .aggregates import Accumulator, Aggregate, CountRows, NamedAggregates
+from .conditions import Condition, condition_columns, format_conditions, matcher
 from .types import (
     CellValue,
     ColumnDef,
+    Row,
     open_csv_rows,
     parse_csv_cell,
-    validate_value,
 )
 
-Row = dict[str, CellValue | None]
-FilterValue = CellValue | None | tuple[CellValue, ...]
-Predicate = tuple[str, str, FilterValue]
 OrderTerm = tuple[str, str, str]
-TriBool = bool | None
 
-SET_OPERATORS = frozenset({"in", "not in"})
-PATTERN_OPERATORS = frozenset({"like", "ilike"})
-NULL_OPERATORS = frozenset({"is", "is not"})
-DISTINCT_OPERATORS = frozenset({"is distinct from", "is not distinct from"})
 DIRECTIONS = frozenset({"asc", "desc"})
 NULLS_ORDERS = frozenset({"first", "last"})
-
-
-@functools.lru_cache(maxsize=256)
-def _compile_like(pattern: str, ignore_case: bool) -> re.Pattern[str]:
-    """Translate SQL LIKE wildcards (% and _) into a compiled regex."""
-    parts: list[str] = []
-    for ch in pattern:
-        if ch == "%":
-            parts.append(".*")
-        elif ch == "_":
-            parts.append(".")
-        else:
-            parts.append(re.escape(ch))
-    flags = re.DOTALL | (re.IGNORECASE if ignore_case else 0)
-    return re.compile("".join(parts), flags)
-
-
-def _op_in(cell: CellValue, values: frozenset[CellValue]) -> bool:
-    return cell in values
-
-
-def _op_not_in(cell: CellValue, values: frozenset[CellValue]) -> bool:
-    return cell not in values
-
-
-def _op_like(cell: str, pattern: str) -> bool:
-    return _compile_like(pattern, False).fullmatch(cell) is not None
-
-
-def _op_ilike(cell: str, pattern: str) -> bool:
-    return _compile_like(pattern, True).fullmatch(cell) is not None
-
-
-def _op_is(cell: CellValue | None, _val: None) -> bool:
-    return cell is None
-
-
-def _op_is_not(cell: CellValue | None, _val: None) -> bool:
-    return cell is not None
-
-
-def _op_is_distinct_from(cell: CellValue | None, val: CellValue | None) -> bool:
-    if val is None:
-        return cell is not None
-    if cell is None:
-        return True
-    return cell != val
-
-
-def _op_is_not_distinct_from(
-    cell: CellValue | None, val: CellValue | None
-) -> bool:
-    return not _op_is_distinct_from(cell, val)
-
-
-def _nullable_cmp(
-    fn: Callable[[Any, Any], bool],
-) -> Callable[[Any, Any], TriBool]:
-    def _eval(cell: Any, val: Any) -> TriBool:
-        if cell is None:
-            return None
-        return fn(cell, val)
-
-    return _eval
-
-
-def _op_in_nullable(
-    cell: CellValue | None, values: frozenset[CellValue]
-) -> TriBool:
-    if not values:
-        return False
-    if cell is None:
-        return None
-    return cell in values
-
-
-def _op_not_in_nullable(
-    cell: CellValue | None, values: frozenset[CellValue]
-) -> TriBool:
-    if not values:
-        return True
-    if cell is None:
-        return None
-    return cell not in values
-
-
-OPERATORS: dict[str, Callable[[Any, Any], TriBool]] = {
-    "=": operator.eq,
-    "!=": operator.ne,
-    "<": operator.lt,
-    "<=": operator.le,
-    ">": operator.gt,
-    ">=": operator.ge,
-    "in": _op_in,
-    "not in": _op_not_in,
-    "like": _op_like,
-    "ilike": _op_ilike,
-    "is": _op_is,
-    "is not": _op_is_not,
-    "is distinct from": _op_is_distinct_from,
-    "is not distinct from": _op_is_not_distinct_from,
-}
-
-NULLABLE_OPERATORS: dict[str, Callable[[Any, Any], TriBool]] = {
-    "=": _nullable_cmp(operator.eq),
-    "!=": _nullable_cmp(operator.ne),
-    "<": _nullable_cmp(operator.lt),
-    "<=": _nullable_cmp(operator.le),
-    ">": _nullable_cmp(operator.gt),
-    ">=": _nullable_cmp(operator.ge),
-    "in": _op_in_nullable,
-    "not in": _op_not_in_nullable,
-    "like": _nullable_cmp(_op_like),
-    "ilike": _nullable_cmp(_op_ilike),
-    "is": _op_is,
-    "is not": _op_is_not,
-    "is distinct from": _op_is_distinct_from,
-    "is not distinct from": _op_is_not_distinct_from,
-}
-
-
-def normalize_op(op: Any) -> str:
-    """Validate and normalize a filter operator name."""
-    if not isinstance(op, str):
-        raise TypeError("Operator must be str")
-    low = op.lower()
-    if low not in OPERATORS:
-        supported = ", ".join(repr(k) for k in OPERATORS)
-        raise ValueError(
-            f"Unsupported operator: {op!r} (supported: {supported})"
-        )
-    return low
-
-
-def validate_filter_shape(col: Any, raw_op: Any, val: Any) -> str:
-    """Check schema-free filter shape rules (used by both execution and .sql())."""
-    op = normalize_op(raw_op)
-    if not isinstance(col, str):
-        raise TypeError("Column name must be str")
-    if op in NULL_OPERATORS:
-        if val is not None:
-            raise ValueError(f"{op!r} only accepts None (got {val!r})")
-    elif op in DISTINCT_OPERATORS:
-        pass
-    elif op in SET_OPERATORS:
-        if not isinstance(val, (list, tuple, set, frozenset)):
-            raise TypeError(f"{op!r} requires a list, tuple, or set")
-        if any(item is None for item in val):
-            raise ValueError(
-                f"{op!r} cannot contain None; use 'is' or 'is not'"
-            )
-    else:
-        if val is None:
-            raise ValueError(
-                f"{op!r} cannot compare with None; use 'is' or 'is not'"
-            )
-    return op
-
-
-def validate_filters(
-    columns: dict[str, ColumnDef],
-    filters: tuple[tuple[str, str, Any], ...],
-) -> tuple[Predicate, ...]:
-    """Validate and normalize every (column, op, value) filter."""
-    normalized: list[Predicate] = []
-    for col, raw_op, val in filters:
-        op = validate_filter_shape(col, raw_op, val)
-        if col not in columns:
-            raise ValueError(f"Unknown column: {col}")
-        col_type = columns[col].col_type
-        if op in NULL_OPERATORS:
-            normalized.append((col, raw_op, None))
-        elif op in DISTINCT_OPERATORS:
-            if val is None:
-                normalized.append((col, raw_op, None))
-            else:
-                normalized.append(
-                    (col, raw_op, validate_value(col, col_type, val))
-                )
-        elif op in SET_OPERATORS:
-            items = tuple(
-                validate_value(col, col_type, item) for item in val
-            )
-            normalized.append((col, raw_op, items))
-        elif op in PATTERN_OPERATORS:
-            if col_type.name != "text":
-                raise TypeError(f"{op!r} requires a text column: {col}")
-            if type(val) is not str:
-                raise TypeError(f"{op!r} pattern for {col} must be text (str)")
-            normalized.append((col, raw_op, val))
-        else:
-            normalized.append(
-                (col, raw_op, validate_value(col, col_type, val))
-            )
-    return tuple(normalized)
-
-
-def prepare_checks(
-    columns: dict[str, ColumnDef],
-    filters: tuple[Predicate, ...],
-) -> tuple[tuple[str, Callable[[Any, Any], TriBool], Any], ...]:
-    """Bind each filter to its operator function and O(1) set for IN."""
-    checks: list[tuple[str, Callable[[Any, Any], TriBool], Any]] = []
-    for col, raw_op, val in filters:
-        op = normalize_op(raw_op)
-        table = NULLABLE_OPERATORS if columns[col].nullable else OPERATORS
-        fn = table[op]
-        prepared = frozenset(val) if op in SET_OPERATORS else val
-        checks.append((col, fn, prepared))
-    return tuple(checks)
-
-
-def row_matches(
-    row: Row,
-    checks: tuple[tuple[str, Callable[[Any, Any], TriBool], Any], ...],
-) -> bool:
-    """Three-valued WHERE rule: keep a row only when every predicate is True."""
-    return all(fn(row[col], val) is True for col, fn, val in checks)
-
-
-def format_predicate(col: str, raw_op: str, val: Any) -> str:
-    op = normalize_op(raw_op)
-    if op == "is":
-        return f"{col} IS NULL"
-    if op == "is not":
-        return f"{col} IS NOT NULL"
-    if op in DISTINCT_OPERATORS:
-        rhs = "NULL" if val is None else repr(val)
-        return f"{col} {op.upper()} {rhs}"
-    if op in SET_OPERATORS:
-        items = ", ".join(repr(v) for v in val)
-        return f"{col} {op.upper()} ({items})"
-    if op in PATTERN_OPERATORS:
-        return f"{col} {op.upper()} {val!r}"
-    return f"{col} {op} {val!r}"
 
 
 @dataclass(frozen=True)
 class Join:
     """One more table in a query, matched where two columns are equal.
 
-    outer_col is a column of the tables before it in the query and inner_col
-    is a column of this table. Both are named table.column.
-    """
+    outer_col is from a table before it, and inner_col is its own."""
 
     kind: str
     path: Path
@@ -288,13 +42,9 @@ class Join:
 def joined_columns(
     table: str, columns: dict[str, ColumnDef], joins: tuple[Join, ...]
 ) -> dict[str, ColumnDef]:
-    """The columns of the rows a query reads.
+    """The columns of the rows a query reads, named table.column in a join.
 
-    With no join they are the table's own. With a join each is named
-    table.column, since two tables can share a column name, in the order
-    the tables were joined. A left join fills its table's columns with NULL
-    for a row with no match; a full outer join can fill either side with NULL.
-    """
+    A column an outer join can fill with NULL becomes nullable."""
     if not joins:
         return columns
     out = {f"{table}.{col}": col_def for col, col_def in columns.items()}
@@ -304,10 +54,11 @@ def joined_columns(
                 name: replace(col_def, nullable=True)
                 for name, col_def in out.items()
             }
+        fills_nulls = join.kind in ("left", "full")
         for col, col_def in join.columns.items():
-            if join.kind in ("left", "full"):
-                col_def = replace(col_def, nullable=True)
-            out[f"{join.table}.{col}"] = col_def
+            out[f"{join.table}.{col}"] = (
+                replace(col_def, nullable=True) if fills_nulls else col_def
+            )
     return out
 
 
@@ -379,7 +130,7 @@ class Scan(PlanNode):
         col_index = {col: idx for idx, col in enumerate(columns)}
         self._needed_specs = tuple(
             (col_index[col], name, columns[col])
-            for col, name in zip(needed, self.names)
+            for col, name in zip(needed, self.names, strict=True)
         )
         self.bytes_read: int = 0
         self._file: IO[str] | None = None
@@ -393,10 +144,9 @@ class Scan(PlanNode):
         return (f"bytes={self.bytes_read:,}",)
 
     def open(self) -> None:
-        # A join opens its inner Scan once for each outer row, so bytes_read
-        # adds up over every open.
+        # A join opens its inner Scan once per outer row, so bytes_read adds up.
         self.close()
-        self._file = open(self.path, newline="", encoding="utf-8")
+        self._file = open(self.path, newline="", encoding="utf-8")  # noqa: SIM115
         try:
             self._rows = open_csv_rows(self._file, self.path.name, self.columns)
         except BaseException:
@@ -428,16 +178,9 @@ class Scan(PlanNode):
 
 
 class NestedLoopJoin(PlanNode):
-    """Join two inputs: for each outer row, read the whole inner input and
-    return each pair of rows whose join columns are equal.
+    """Join two inputs by reading the whole inner one for every outer row.
 
-    The inner input is opened again for every outer row, so the join reads
-    (outer rows × inner rows) inner rows. A NULL in a join column equals
-    nothing. A left join also returns an outer row that matched nothing,
-    once, with NULL in every inner column; a full outer join additionally
-    scans the inner input once more at the end to emit any inner rows that
-    matched nothing, with NULL in every outer column.
-    """
+    A full join reads the inner one again at the end, for rows that never matched."""
 
     def __init__(
         self,
@@ -524,17 +267,17 @@ class NestedLoopJoin(PlanNode):
 
 
 class Filter(PlanNode):
-    """Pull rows from child and return only those passing every predicate."""
+    """Pull rows from child and return only those that match every filter."""
 
     def __init__(
         self,
         child: PlanNode,
         columns: dict[str, ColumnDef],
-        predicates: tuple[Predicate, ...],
+        filters: tuple[Condition, ...],
     ) -> None:
         self.child = child
-        self.predicates = predicates
-        self._checks = prepare_checks(columns, predicates)
+        self.filters = filters
+        self._matches = matcher(filters, columns)
         self.removed: int = 0
 
     def children(self) -> tuple[PlanNode, ...]:
@@ -547,11 +290,10 @@ class Filter(PlanNode):
         return (f"removed={self.removed:,}",)
 
     def describe(self) -> str:
-        expr = " AND ".join(
-            format_predicate(col, op, val)
-            for col, op, val in self.predicates
-        )
-        return f"Filter ({expr})"
+        def show(value: CellValue | None) -> str:
+            return "NULL" if value is None else repr(value)
+
+        return f"Filter ({format_conditions(self.filters, show)})"
 
     def open(self) -> None:
         self.removed = 0
@@ -559,7 +301,7 @@ class Filter(PlanNode):
 
     def next(self) -> Row | None:
         while (row := self.child.next()) is not None:
-            if row_matches(row, self._checks):
+            if self._matches(row):
                 return row
             self.removed += 1
         return None
@@ -723,14 +465,8 @@ class Project(PlanNode):
 
 
 class HashAggregate(PlanNode):
-    """Blocking node: put each row from its child in a hash table keyed by
-    the group key, keep one accumulator per aggregate for each group, and
-    return one row per group once its child runs out.
-
-    With no group key every row is in the one group, so it returns one row
-    even when no row reaches it, and EXPLAIN calls it Aggregate, as
-    PostgreSQL does.
-    """
+    """Blocking node: keep one accumulator per aggregate for each group, then
+    return a row per group. With no group key, no rows still make one group."""
 
     blocking: bool = True
 
@@ -785,13 +521,16 @@ class HashAggregate(PlanNode):
             key = tuple(row[col] for col in self.group_by)
             if key not in groups:
                 groups[key] = [agg.function() for _, agg in self.aggregates]
-            for (_, agg), acc in zip(self.aggregates, groups[key]):
+            for (_, agg), acc in zip(self.aggregates, groups[key], strict=True):
                 acc.step(None if agg.column == "*" else row[agg.column])
         if not self.group_by and not groups:
             groups[()] = [agg.function() for _, agg in self.aggregates]
         return [
-            dict(zip(self.group_by, key))
-            | {name: acc.finalize() for (name, _), acc in zip(self.aggregates, accs)}
+            dict(zip(self.group_by, key, strict=True))
+            | {
+                name: acc.finalize()
+                for (name, _), acc in zip(self.aggregates, accs, strict=True)
+            }
             for key, accs in groups.items()
         ]
 
@@ -818,8 +557,7 @@ class Analyze(PlanNode):
         return self.inner.describe()
 
     def open(self) -> None:
-        # rows and time add up over every open: the inner side of a join is
-        # opened once for each outer row, and loops says how many times.
+        # A join opens its inner side once per outer row, so rows and time add up.
         self.loops += 1
         t0 = time.perf_counter()
         self.inner.open()
@@ -864,12 +602,9 @@ def _build_source(
     joins: tuple[Join, ...],
     referenced: set[str],
 ) -> PlanNode:
-    """The bottom of a plan: one Scan, or a Scan joined to one more Scan for
-    each join, in the order the joins were given.
+    """The bottom of a plan: a Scan, joined to one more Scan for each join.
 
-    Each Scan reads only the columns the query names, counting the columns
-    its joins compare.
-    """
+    Each reads only the columns the query names or its joins compare."""
     referenced = referenced | {
         col for join in joins for col in (join.outer_col, join.inner_col)
     }
@@ -903,24 +638,18 @@ def build_plan(
     table: str,
     columns: dict[str, ColumnDef],
     selected: tuple[str, ...],
-    filters: tuple[Predicate, ...],
+    filters: tuple[Condition, ...],
     order_by: tuple[OrderTerm, ...],
     offset: int | None,
     limit: int | None,
     joins: tuple[Join, ...] = (),
     group_by: tuple[str, ...] = (),
     aggregates: NamedAggregates = (),
-    having: tuple[Predicate, ...] = (),
+    having: tuple[Condition, ...] = (),
 ) -> PlanNode:
-    """Build an execution plan for a row-returning query.
-
-    columns are the table's own. With joins, the columns it names are
-    table.column. The filters read the rows scanned. A grouped query then
-    turns those into one row per group, which having filters, and order_by,
-    offset, limit and selected read the grouped rows.
-    """
+    """Build the plan that reads rows, in the order SQL runs its clauses."""
     grouped = bool(group_by or aggregates)
-    referenced = {col for col, _, _ in filters}
+    referenced = set(condition_columns(filters))
     if grouped:
         referenced |= set(group_by)
         referenced |= {agg.column for _, agg in aggregates if agg.column != "*"}
@@ -954,12 +683,12 @@ def build_count_plan(
     path: Path,
     table: str,
     columns: dict[str, ColumnDef],
-    filters: tuple[Predicate, ...],
+    filters: tuple[Condition, ...],
     joins: tuple[Join, ...] = (),
 ) -> PlanNode:
     """Build an execution plan for a COUNT(*) query: an aggregate with no
     group key, answering one row, {"count": n}."""
-    referenced = {col for col, _, _ in filters}
+    referenced = set(condition_columns(filters))
     plan = _build_source(path, table, columns, joins, referenced)
     if filters:
         plan = Filter(plan, joined_columns(table, columns, joins), filters)
@@ -985,6 +714,5 @@ def format_plan(plan: PlanNode, *, _depth: int = 0) -> str:
     if isinstance(plan, Analyze):
         line += f"  {plan.stats()}"
     lines = [line]
-    for child in plan.children():
-        lines.append(format_plan(child, _depth=_depth + 1))
+    lines += (format_plan(child, _depth=_depth + 1) for child in plan.children())
     return "\n".join(lines)

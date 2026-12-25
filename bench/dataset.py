@@ -1,9 +1,6 @@
 """The rows every engine loads, and the answers every operation has to give.
 
-Row i is a pure function of i, so each engine is loaded with exactly the same
-rows, and every answer is worked out here from the rows themselves, never by
-asking an engine.
-"""
+Both are worked out here from the row's number, never by asking an engine."""
 
 import zlib
 from collections.abc import Iterable
@@ -20,8 +17,7 @@ COLUMNS: dict[str, type] = {
 }
 PRIMARY_KEY = ("title", "author", "copy")
 
-# The library app's books (library-app/books.csv); row i is book i % 12 with
-# " #<i + 1>" on its title, so every title is different.
+# Row i is book i % 12 with " #<i + 1>" on its title, so every title differs.
 BOOKS = (
     ("Lonesome Dove", "Larry McMurtry", 1985),
     ("Lonesome Dove", "Larry McMurtry", 1985),
@@ -67,11 +63,7 @@ def key(values: Row) -> tuple[str | int, ...]:
 
 
 def fingerprint(found: Iterable[tuple[str | int, ...]]) -> tuple[int, int]:
-    """How many rows, and a sum of their checksums that doesn't depend on order.
-
-    Two results with the same rows, in any order, have the same fingerprint;
-    a missing, extra, duplicated or changed row changes it.
-    """
+    """How many rows, and a sum of their checksums that is the same in any order."""
     count = total = 0
     for values in found:
         count += 1

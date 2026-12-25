@@ -1,15 +1,6 @@
-"""Aggregate functions: COUNT, COUNT(DISTINCT), SUM, AVG, MIN and MAX.
+"""Aggregate functions, each a class made once per group: COUNT, SUM, AVG, MIN, MAX.
 
-Each function is an accumulator class. The HashAggregate plan node makes one
-accumulator per aggregate for each group, calls step() with the value each
-row of the group holds, then calls finalize() once for the group's answer.
-Python's sqlite3 module names the two methods the same way for a
-user-defined aggregate; PostgreSQL calls them the state transition function
-and the final function.
-
-Every function except COUNT(*) skips NULL: a NULL is an unknown value, not a
-zero, so it adds nothing to a sum and is not one of the values averaged.
-"""
+All but COUNT(*) skip NULL, which is an unknown value and not a zero."""
 
 from __future__ import annotations
 
@@ -26,7 +17,7 @@ from decimal import (
     Overflow,
     localcontext,
 )
-from typing import Any, ClassVar
+from typing import Any, ClassVar, override
 
 from .types import TYPES, CellValue, ColumnDef, ColumnType
 
@@ -34,9 +25,7 @@ Number = int | float | Decimal
 # (function name, column name, the column's type) -> the answer's type
 TypeRule = Callable[[str, str, ColumnType], ColumnType]
 
-# Python rounds a decimal sum to the precision the running program has set, 28
-# digits unless it says otherwise. A stored decimal has at most 29 digits
-# before its point and 28 after, so with 100 no sum of them is ever rounded.
+# Python's default of 28 digits rounds large sums.
 EXACT = Context(
     prec=100,
     rounding=ROUND_HALF_UP,
@@ -44,7 +33,7 @@ EXACT = Context(
 )
 
 
-def _count_type(func: str, column: str, input_type: ColumnType) -> ColumnType:
+def _count_type(_func: str, _column: str, _input_type: ColumnType) -> ColumnType:
     """A count is an int whatever it counts."""
     return TYPES["int"]
 
@@ -113,6 +102,7 @@ class CountRows(Accumulator):
     def __init__(self) -> None:
         self.count = 0
 
+    @override
     def step(self, value: CellValue | None) -> None:
         self.count += 1
 
@@ -274,10 +264,7 @@ class Aggregate:
 NamedAggregates = tuple[tuple[str, Aggregate], ...]
 
 
-# PostgreSQL keeps a numeric as base-10000 digits and picks the scale of a
-# division's answer from them: at least 16 significant digits, so that
-# numeric is no less accurate than a float, and never fewer decimals than
-# either input has (select_div_scale in src/backend/utils/adt/numeric.c).
+# How PostgreSQL picks a division's scale: select_div_scale in numeric.c.
 MIN_SIGNIFICANT_DIGITS = 16
 DIGITS_PER_BASE_10000_DIGIT = 4
 MAX_DISPLAY_SCALE = 1000
@@ -314,8 +301,7 @@ def divide_numeric(dividend: Decimal, divisor: Decimal) -> Decimal:
             0,
         )
         scale = min(scale, MAX_DISPLAY_SCALE)
-        # Every digit the answer keeps and one more, cut off there rather
-        # than rounded, so the one rounding below is exact.
+        # One digit more than the answer keeps, cut off, so it is rounded only once.
         ctx.prec = max(dividend.adjusted() - divisor.adjusted(), 0) + scale + 3
         ctx.rounding = ROUND_DOWN
         quotient = dividend / divisor

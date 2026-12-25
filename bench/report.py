@@ -1,10 +1,4 @@
-"""What a run measured, as JSON with every run kept, and as Markdown tables.
-
-The header says what the numbers depend on: the machine, whether it was on
-battery, how busy it was, each engine's version, client and durability, and the
-commit of bidbms and this benchmark, so a number can be traced to exactly what
-produced it.
-"""
+"""What a run measured, as JSON with every run kept, and as Markdown tables."""
 
 import json
 import os
@@ -30,7 +24,9 @@ CHECKS = {
 
 def _run(*args: str) -> str:
     try:
-        done = subprocess.run(args, capture_output=True, text=True, timeout=10)
+        done = subprocess.run(
+            args, capture_output=True, text=True, timeout=10, check=False
+        )
     except (OSError, subprocess.TimeoutExpired):
         return ""
     return done.stdout.strip() if done.returncode == 0 else ""

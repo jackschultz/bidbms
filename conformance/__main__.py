@@ -1,7 +1,6 @@
 """python3 -m conformance: run the cases and print the report.
 
-The reference is PostgreSQL. With a server running, every case runs on it
-live. Without one, its answers saved in conformance/expected/ are used.
+It needs no server: without one it uses PostgreSQL's saved answers.
 """
 
 from __future__ import annotations

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import resource
 import tempfile
+import traceback
 import unittest
 from dataclasses import FrozenInstanceError
 from datetime import UTC, date, datetime, timedelta, timezone
@@ -10,7 +12,16 @@ from decimal import Decimal, localcontext
 from pathlib import Path
 from unittest import mock
 
-from bidbms import BIDBMS, TYPES, Column, IntegrityError, executor, fn
+from bidbms import (
+    BIDBMS,
+    TYPES,
+    Column,
+    IntegrityError,
+    all_of,
+    any_of,
+    executor,
+    fn,
+)
 from bidbms.aggregates import divide_numeric
 from bidbms.types import ColumnDef
 
@@ -828,6 +839,25 @@ class TestBIDBMS(unittest.TestCase):
             "sku,name,qty\nB1,bolt,10\nN1,nut,25\n",
         )
 
+    def test_insert_many_that_runs_out_of_space_adds_no_rows(self) -> None:
+        items = self.db.table("items")
+        items.insert(sku="A1", name="Bolt", qty=20)
+        path = self.data_dir / "items.csv"
+        # The operating system stops the write part way, as a full disk does.
+        soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+        resource.setrlimit(
+            resource.RLIMIT_FSIZE, (path.stat().st_size + 10_000, hard)
+        )
+        try:
+            with self.assertRaises(OSError):
+                items.insert_many(
+                    {"sku": f"B{n}", "name": "x" * 100, "qty": n}
+                    for n in range(1_000)
+                )
+        finally:
+            resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
+        self.assertEqual(path.read_text(), "sku,name,qty\nA1,Bolt,20\n")
+
     def test_chained_where_and_special_characters_round_trip(
         self,
     ) -> None:
@@ -1101,8 +1131,7 @@ class TestBIDBMS(unittest.TestCase):
         self.assertEqual(self._seq_state("item_numbers"), (12, True))
         self.assertEqual(items.current(), 12)
 
-        # Delete 5, then add 5 again: a supplied number is checked by the
-        # keys only, and the counter does not move.
+        # A supplied number is checked by the keys only and never moves the counter.
         books.where("id", "=", 5).delete()
         self.assertEqual(
             books.insert(id=5, title="book 5 again"),
@@ -1295,8 +1324,7 @@ class TestBIDBMS(unittest.TestCase):
 
     def test_sequence_default_requires_unique_on_other_columns(self) -> None:
         ids = self.db.create_sequence("ids")
-        # Data is king: a primary key filled from a sequence always needs a
-        # unique rule on other columns.
+        # A primary key filled from a sequence needs a unique rule on other columns.
         for unique in (None, ["id"], [("id", "title")]):
             with self.subTest(unique=unique):
                 with self.assertRaisesRegex(
@@ -1648,6 +1676,51 @@ class TestBIDBMS(unittest.TestCase):
             db.table("books").where("year", [], 1).select("*").sql()  # type: ignore[arg-type]
         self.assertFalse(fresh.exists())
 
+    def test_a_group_prints_its_parentheses_in_sql_and_explain(self) -> None:
+        self._seed_items()
+        q = (
+            self.db.table("items")
+            .where("qty", ">", 1)
+            .where(
+                any_of(
+                    ("sku", "=", "A1"),
+                    all_of(("qty", "<", 9), ("sku", "in", ["B", "C"])),
+                )
+            )
+            .select("sku")
+        )
+        self.assertEqual(
+            q.sql(),
+            (
+                "SELECT sku FROM items "
+                "WHERE qty > ? AND (sku = ? OR (qty < ? AND sku IN (?, ?)))",
+                [1, "A1", 9, "B", "C"],
+            ),
+        )
+        self.assertIn(
+            "Filter (qty > 1 AND (sku = 'A1' OR (qty < 9 AND sku IN ('B', 'C'))))",
+            q.explain(),
+        )
+
+    def test_a_wrong_or_says_how_to_write_it(self) -> None:
+        items = self.db.table("items")
+        sku = ("sku", "=", "A1")
+        one_group = "or one any_of(...) or all_of(...)"
+        for write, message in (
+            (lambda: items.or_where(*sku), "for OR, write .where(any_of(...))"),
+            (lambda: items.where_any(sku), "for OR, write .where(any_of(...))"),
+            (lambda: items.where({"or": [sku]}), one_group),
+            (lambda: items.where(any_of(sku), any_of(sku)), one_group),
+            (lambda: any_of(*sku), "takes (column, operator, value) tuples"),
+            (lambda: any_of([sku, sku]), "takes (column, operator, value) tuples"),
+            (any_of, "needs at least one condition"),
+        ):
+            with self.assertRaises((AttributeError, TypeError, ValueError)) as caught:
+                write()
+            shown = "".join(traceback.format_exception_only(caught.exception))
+            self.assertIn(message, shown)
+            self.assertNotIn("Did you mean", shown)
+
     def test_explain_plan_analyze_and_early_stop(self) -> None:
         self._seed_items()
         items = self.db.table("items")
@@ -1857,6 +1930,19 @@ class TestDataTypes(unittest.TestCase):
             .all()
         )
         self.assertEqual([r["label"] for r in thumbs], ["👎", "👍"])
+
+    def test_text_past_the_csv_modules_own_limit_reads_back(self) -> None:
+        # Python's csv module refuses to read a cell over 131,072 characters.
+        long = "x" * 131_073
+        self.db.create_table(
+            "notes", {"id": "int", "body": "text"}, primary_key="id"
+        )
+        notes = self.db.table("notes")
+        notes.insert(id=1, body=long)
+        source = Path(self._tmp.name) / "notes_to_load.csv"
+        source.write_text(f"id,body\n2,{long}\n")
+        notes.copy_from_csv(source)
+        self.assertEqual(notes.where("body", "=", long).count(), 2)
 
     def test_bool_strict_validation_csv_format_and_ordering(self) -> None:
         self.db.create_table(
@@ -2138,8 +2224,7 @@ class TestDataTypes(unittest.TestCase):
                 primary_key="id",
             )
 
-        # Nullable != optional: a nullable column without default=None still
-        # refuses inserts that omit it, while default=None fills NULL.
+        # Nullable is not optional: without default=None the column must be given.
         self.db.create_table(
             "loans",
             {
@@ -2598,10 +2683,21 @@ class TestDataTypes(unittest.TestCase):
         bad_null = Path(self._tmp.name) / "bad_null.csv"
         bad_null.write_text("title,lent_at\n,2026-11-24\n", encoding="utf-8")
         with self.assertRaisesRegex(
-            IntegrityError, "NOT NULL constraint failed: title"
+            IntegrityError, r"bad_null\.csv line 2: NOT NULL constraint failed: title"
         ):
             loans.copy_from_csv(bad_null)
         self.assertEqual(loans.count(), 3)
+
+        # The title before it is two lines, so the bad row is on line 4.
+        bad_date = Path(self._tmp.name) / "bad_date.csv"
+        bad_date.write_text(
+            'title,lent_at\n"Two\nlines",2026-11-24\nKafka,24/11/2026\n',
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(
+            ValueError, r"bad_date\.csv line 4: lent_at: Invalid date: '24/11/2026'"
+        ):
+            loans.copy_from_csv(bad_date)
 
         # Truncated row, unknown column, duplicate header, and clauses rejected.
         short_row = Path(self._tmp.name) / "short.csv"
@@ -2786,8 +2882,7 @@ class TestForeignKeys(unittest.TestCase):
         self.assertEqual(notes.insert(book_id=9, page=1)["id"], 1)
 
     def test_a_repeated_key_is_reported_before_a_broken_foreign_key(self) -> None:
-        # PostgreSQL checks a unique index as it writes each row and a
-        # foreign key once the statement's rows are all written.
+        # PostgreSQL also checks foreign keys last, once every row is written.
         with self.assertRaisesRegex(IntegrityError, "Duplicate primary key"):
             self.loans.insert(id=1, book_id=99, friend_id=1)
         with self.assertRaisesRegex(IntegrityError, "Duplicate primary key"):
@@ -2817,7 +2912,7 @@ class TestForeignKeys(unittest.TestCase):
         )
         self.assert_refused(
             r"loans\.book_id=1 still points at a row in books",
-            lambda: self.books.delete_all(),
+            self.books.delete_all,
             "books",
         )
         self.assertEqual(self.friends.where("id", "=", 3).delete(), 1)
@@ -3105,8 +3200,7 @@ class TestJoins(unittest.TestCase):
         )
 
     def test_an_inner_join_after_a_left_join_drops_the_null_rows(self) -> None:
-        # The Unconsoled has no loan, so its loans.friend_id is NULL, and a
-        # NULL equals no friends.id.
+        # The Unconsoled has no loan, so its loans.friend_id is NULL and equals nothing.
         books = (
             self.db.table("books")
             .left_join("loans", on=("books.id", "loans.book_id"))
@@ -3248,7 +3342,7 @@ class TestJoins(unittest.TestCase):
             joined.where("id", "=", 1).count()
         with self.assertRaisesRegex(ValueError, f"Unknown column: lent_at; {hint}"):
             joined.order_by("lent_at").select("*").all()
-        with self.assertRaisesRegex(ValueError, "Unknown column: books.nope"):
+        with self.assertRaisesRegex(ValueError, "books.nope \\(columns: books.id, "):
             joined.select("books.nope").all()
         with self.assertRaisesRegex(ValueError, "Unknown column: friends.name"):
             joined.select("friends.name").all()
@@ -3262,7 +3356,7 @@ class TestJoins(unittest.TestCase):
             "update": lambda: joined.where("loans.id", "=", 1).update(book_id=3),
             "update_all": lambda: joined.update_all(book_id=3),
             "delete": lambda: joined.where("loans.id", "=", 1).delete(),
-            "delete_all": lambda: joined.delete_all(),
+            "delete_all": joined.delete_all,
         }
         for method, write in writes.items():
             with self.subTest(method=method):
@@ -3784,7 +3878,7 @@ class TestGroupBy(unittest.TestCase):
     def test_group_by_and_aggregate_refuse_bad_shapes(self) -> None:
         books = self.books
         for make, error, message in (
-            (lambda: books.group_by(), ValueError, "requires at least one column"),
+            (books.group_by, ValueError, "requires at least one column"),
             (
                 lambda: books.group_by("author_id").group_by("pages"),
                 ValueError,
@@ -3795,7 +3889,7 @@ class TestGroupBy(unittest.TestCase):
                 ValueError,
                 "Duplicate column in group_by\\(\\): author_id",
             ),
-            (lambda: books.aggregate(), ValueError, "requires at least one aggregate"),
+            (books.aggregate, ValueError, "requires at least one aggregate"),
             (
                 lambda: books.aggregate(n=("total", "pages")),
                 TypeError,
@@ -3826,7 +3920,7 @@ class TestGroupBy(unittest.TestCase):
             ("books", fn.sum("title"), TypeError, "title is text"),
             ("books", fn.avg("title"), TypeError, "title is text"),
             ("copies", fn.min("hardcover"), TypeError, "bool column: hardcover"),
-            ("books", fn.max("nope"), ValueError, "Unknown column: nope"),
+            ("books", fn.max("nope"), ValueError, "nope \\(columns: id, title"),
         ):
             query = self.db.table(table).aggregate(bad=total).select("*")
             with self.subTest(total=total):

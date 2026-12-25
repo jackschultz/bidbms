@@ -1,9 +1,5 @@
-"""The conformance suite, run the way CI can: no PostgreSQL server needed.
-
-The fixed cases are judged against PostgreSQL's saved answers, and random
-cases against SQLite, live. BIDBMS_CONFORMANCE_CASES runs more random cases
-than the 200 here, and BIDBMS_CONFORMANCE_SEED replays one.
-"""
+"""The conformance suite with no PostgreSQL server: fixed cases against its
+saved answers, and random cases against SQLite, live."""
 
 import contextlib
 import io

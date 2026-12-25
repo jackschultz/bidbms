@@ -1,30 +1,6 @@
 """Load each engine, time every operation on it, and check every answer.
 
-Fairness, in the order it happens for each table size:
-
-1. Every engine loads the same rows through its own bulk path, LOADS times,
-   each into a new, empty table; the last one stays for the operations.
-2. After each load, untimed housekeeping (PostgreSQL's VACUUM ANALYZE and
-   CHECKPOINT), then os.sync(), so no engine's writes from loading are still
-   going to disk while another engine is being timed.
-3. Every engine's whole table is checked against the rows before anything is
-   timed, and again after the writes, which were each undone.
-4. Each engine does an operation's runs back to back, after one untimed
-   warm-up run that also tells how long a run takes. Runs of different engines
-   aren't interleaved: a 10 ms bidbms scan between two lookups left the CPU's
-   caches cold and PostgreSQL's process asleep, which made SQLite's lookup
-   take 57 µs instead of about 10, and PostgreSQL's 650 µs instead of 370.
-   Instead the engines' order rotates from one load or operation to the next,
-   so a laptop slowly warming up and slowing down is shared by every engine
-   rather than landing on the last one.
-5. An engine runs an operation until it has spent the time budget, at least
-   min_runs and at most max_runs times, so a 2 µs lookup gets enough runs for a
-   steady median and a 2 s rewrite doesn't take all day.
-6. Garbage is collected once before each operation's warm-up, never between
-   timed runs: collecting walks every Python object and leaves the CPU's
-   caches cold, which made a 4.7 µs SQLite lookup take 10 to 45 µs.
-   Python's own collection stays on during runs, as it is in an app.
-"""
+README.md says why it runs in this order."""
 
 import gc
 import itertools
@@ -54,7 +30,7 @@ class Plan:
     max_runs: int = 1000
     budget_s: float = 1.0
     folder: Path | None = None
-    progress: Callable[[str], None] = lambda message: None
+    progress: Callable[[str], None] = lambda _message: None
 
 
 @dataclass

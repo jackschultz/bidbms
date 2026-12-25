@@ -1,16 +1,6 @@
-"""Every place an engine is allowed to differ from its reference, with the reason.
+"""Every place an engine is allowed to differ from its reference, and why.
 
-An answer that differs from the reference fails unless a difference listed
-here covers it. Each difference says exactly which steps and answers it
-covers, so it cannot hide a difference of another kind. DIFFERENCES.md is
-written from this list, and a test keeps the two in step.
-
-A difference is one of three kinds:
-
-    pick   bidbms does it another way on purpose
-    limit  the reference cannot do what the API allows
-    open   the suite found it and nobody has decided it yet
-"""
+DIFFERENCES.md is written from this list, and a test keeps the two in step."""
 
 from __future__ import annotations
 
@@ -22,6 +12,7 @@ from dataclasses import dataclass
 from .shapes import (
     SET_OPERATORS,
     Crashed,
+    Group,
     Insert,
     InsertMany,
     Number,
@@ -31,6 +22,7 @@ from .shapes import (
     Rows,
     Step,
     Update,
+    conditions_in,
 )
 
 KINDS = {
@@ -63,7 +55,7 @@ def _texts_written(step: Step) -> list[object]:
 
 def _filter_values(step: Step) -> list[tuple[str, object]]:
     out: list[tuple[str, object]] = []
-    for _, op, value in getattr(step, "where", ()):
+    for _, op, value in conditions_in(getattr(step, "where", ())):
         out += [(op, v) for v in (value if op in SET_OPERATORS else (value,))]
     return out
 
@@ -110,7 +102,9 @@ def _second_lowercase(step: Step, got: Outcome, want: Outcome) -> bool:
     """Rows only the engine has, none of which match once both sides are lowercased."""
     if not (isinstance(got, Rows) and isinstance(want, Rows)):
         return False
-    ilikes = [(c, p) for c, op, p in getattr(step, "where", ()) if op == "ilike"]
+    # An ilike inside a group is left out, since a row can match without it.
+    alone = [f for f in getattr(step, "where", ()) if not isinstance(f, Group)]
+    ilikes = [(c, p) for c, op, p in alone if op == "ilike"]
     extra = Counter(got.rows) - Counter(want.rows)
     missing = Counter(want.rows) - Counter(got.rows)
     if not ilikes or not extra or missing:

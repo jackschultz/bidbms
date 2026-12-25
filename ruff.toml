@@ -1,0 +1,26 @@
+target-version = "py313"
+
+[lint]
+select = [
+    "E", "F", "W", "I", "UP",  # errors, imports and modern syntax
+    "B", "PLC", "PLE", "PLW", "RUF",  # likely bugs
+    "ARG", "ERA",  # unused arguments and commented-out code
+    "C4", "PERF", "PIE", "RET", "SIM",  # a simpler way to write it
+    "C90",  # functions that do too much
+]
+ignore = [
+    "PLC0415",  # an import inside a function, for a package that may be missing
+    "RUF001", "RUF002", "RUF003",  # characters like × and –
+    "RUF005",  # (*a, b) in place of a + (b,)
+    "SIM117",  # one with statement in place of two
+]
+
+[lint.mccabe]
+max-complexity = 15
+
+[lint.per-file-ignores]
+# These fill in for an engine or an operation, so they take what it is given.
+"bench/ops.py" = ["ARG"]
+"bench/engines.py" = ["ARG"]
+"conformance/engines/*.py" = ["ARG"]
+"tests/*.py" = ["ARG"]

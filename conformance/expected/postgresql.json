@@ -3843,6 +3843,214 @@
     }
    ]
   },
+  "like_with_more_than_one_percent_sign": {
+   "digest": "301dc35bef44433d",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "word"
+      ],
+      "rows": [
+       [
+        5,
+        "abab"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "word"
+      ],
+      "rows": [
+       [
+        2,
+        "aa"
+       ],
+       [
+        8,
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "word"
+      ],
+      "rows": [
+       [
+        3,
+        "aab"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "word"
+      ],
+      "rows": [
+       [
+        3,
+        "aab"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "word"
+      ],
+      "rows": [
+       [
+        2,
+        "aa"
+       ],
+       [
+        3,
+        "aab"
+       ],
+       [
+        4,
+        "ab"
+       ],
+       [
+        5,
+        "abab"
+       ],
+       [
+        6,
+        "aXbab"
+       ],
+       [
+        8,
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "word"
+      ],
+      "rows": [
+       [
+        1,
+        "a"
+       ],
+       [
+        2,
+        "aa"
+       ],
+       [
+        3,
+        "aab"
+       ],
+       [
+        4,
+        "ab"
+       ],
+       [
+        5,
+        "abab"
+       ],
+       [
+        6,
+        "aXbab"
+       ],
+       [
+        7,
+        ""
+       ],
+       [
+        8,
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "word"
+      ],
+      "rows": [
+       [
+        3,
+        "aab"
+       ],
+       [
+        4,
+        "ab"
+       ],
+       [
+        5,
+        "abab"
+       ],
+       [
+        6,
+        "aXbab"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "word"
+      ],
+      "rows": [],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
   "limit_after_a_filter": {
    "digest": "d5f8a4f4bd90eb89",
    "outcomes": [
@@ -4538,6 +4746,225 @@
       "types": [
        "text",
        "date"
+      ]
+     }
+    }
+   ]
+  },
+  "or_across_a_join": {
+   "digest": "24d4ed9fd1367b9f",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "books.title"
+      ],
+      "rows": [
+       [
+        "Catch-22"
+       ],
+       [
+        "The Sellout"
+       ]
+      ],
+      "types": [
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "or_beside_another_filter": {
+   "digest": "c637330841e0ab04",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id"
+      ],
+      "rows": [
+       [
+        4
+       ],
+       [
+        6
+       ]
+      ],
+      "types": [
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "or_in_an_update_and_a_delete": {
+   "digest": "7cb07c7cfbe68a8a",
+   "outcomes": [
+    {
+     "number": 2
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "friend_id",
+       "lent_at",
+       "returned_at"
+      ],
+      "rows": [
+       [
+        1,
+        1,
+        "2026-08-01",
+        "2026-09-01"
+       ],
+       [
+        2,
+        1,
+        "2026-10-01",
+        "2026-11-01"
+       ],
+       [
+        3,
+        2,
+        "2026-08-01",
+        "2026-09-01"
+       ],
+       [
+        4,
+        2,
+        "2026-11-01",
+        "2026-12-01"
+       ],
+       [
+        5,
+        3,
+        "2026-11-01",
+        "2026-12-01"
+       ],
+       [
+        6,
+        3,
+        "2026-08-01",
+        null
+       ]
+      ],
+      "types": [
+       "int",
+       "int",
+       "date",
+       "date"
+      ]
+     }
+    },
+    {
+     "number": 3
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "friend_id",
+       "lent_at",
+       "returned_at"
+      ],
+      "rows": [
+       [
+        3,
+        2,
+        "2026-08-01",
+        "2026-09-01"
+       ],
+       [
+        4,
+        2,
+        "2026-11-01",
+        "2026-12-01"
+       ],
+       [
+        5,
+        3,
+        "2026-11-01",
+        "2026-12-01"
+       ]
+      ],
+      "types": [
+       "int",
+       "int",
+       "date",
+       "date"
+      ]
+     }
+    }
+   ]
+  },
+  "or_in_having": {
+   "digest": "cc6e04876f6bcaad",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "author_id"
+      ],
+      "rows": [
+       [
+        3
+       ],
+       [
+        4
+       ]
+      ],
+      "types": [
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "or_of_two_all_of_groups": {
+   "digest": "05fb2ed0c4f0f95f",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id"
+      ],
+      "rows": [
+       [
+        1
+       ],
+       [
+        4
+       ]
+      ],
+      "types": [
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "or_with_a_null": {
+   "digest": "d840ea2dd3b567ac",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id"
+      ],
+      "rows": [
+       [
+        1
+       ],
+       [
+        3
+       ],
+       [
+        4
+       ]
+      ],
+      "types": [
+       "int"
       ]
      }
     }

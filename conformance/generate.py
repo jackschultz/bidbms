@@ -1,11 +1,6 @@
 """Random cases: a seeded table and a run of writes and reads on it.
 
-A fixed case shows one thing a person thought of. A random case finds what
-nobody thought of. Each column draws from a few values, so keys collide and
-filters match, and the values include the ones a CSV file makes hard. A case
-uses only the features every engine in the run has, and a failing case is
-cut down to the fewest steps that still fail, then replayed by its seed.
-"""
+Each column draws from a few hard values, so keys collide and filters match."""
 
 from __future__ import annotations
 
@@ -21,6 +16,7 @@ from .shapes import (
     Count,
     Delete,
     Filter,
+    Group,
     Insert,
     InsertMany,
     Order,
@@ -88,7 +84,7 @@ KINDS = (
 COMPARISONS = ("!=", "<", "<=", ">", ">=")
 
 
-def random_case(seed: int, features: frozenset[str]) -> Case:
+def random_case(seed: int, features: frozenset[str]) -> Case:  # noqa: C901
     """The case a seed makes, using only these features."""
     rng = random.Random(seed)
     types = [t for t in POOLS if f"type.{t}" in features]
@@ -122,9 +118,7 @@ def random_case(seed: int, features: frozenset[str]) -> Case:
         value = rng.choice(pools[column])
         roll = rng.random()
         if roll < 0.15 and "where.in" in features:
-            listed = [
-                v for v in rng.sample(pools[column], rng.randint(0, len(pools[column])))
-            ]
+            listed = list(rng.sample(pools[column], rng.randint(0, len(pools[column]))))
             return (
                 column,
                 rng.choice(("in", "not in")),
@@ -142,8 +136,22 @@ def random_case(seed: int, features: frozenset[str]) -> Case:
             return (column, rng.choice(COMPARISONS), value)
         return (column, "=", value)
 
+    def a_group(deepest: int) -> Group:
+        members = tuple(
+            a_group(deepest - 1)
+            if deepest and rng.random() < 0.3
+            else a_filter(rng.choice(names))
+            for _ in range(rng.randint(1, 3))
+        )
+        return Group(rng.choice(("any_of", "any_of", "all_of")), members)
+
     def filters() -> tuple[Filter, ...]:
-        return tuple(a_filter(c) for c in rng.sample(names, rng.randint(1, len(names))))
+        plain = tuple(
+            a_filter(c) for c in rng.sample(names, rng.randint(1, len(names)))
+        )
+        if "where.any_of" in features and rng.random() < 0.4:
+            return (*plain[1:], a_group(2))
+        return plain
 
     def a_read() -> Read:
         select = (

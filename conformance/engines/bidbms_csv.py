@@ -1,12 +1,10 @@
-"""bidbms on CSV files. The one file in the suite that imports bidbms.
+"""bidbms on CSV files, and the one file in the suite that imports bidbms.
 
-What bidbms has is read from the installed package, not kept as a list here:
-a feature is built when the API for it is there. A feature that is there and
-raises an error nobody expects is a failure, never "not built".
-"""
+A feature is built when the API for it is there, so no list is kept here."""
 
 from __future__ import annotations
 
+import importlib
 import inspect
 import shutil
 import subprocess
@@ -22,6 +20,7 @@ from ..shapes import (
     Count,
     Delete,
     Filter,
+    Group,
     Insert,
     InsertMany,
     Number,
@@ -60,14 +59,26 @@ OPERATOR_FEATURES = {
 
 
 def _operators() -> set[str]:
-    try:
-        from bidbms import executor
-    except ImportError:
-        return set()
-    found = set(getattr(executor, "OPERATORS", ()))
-    for name in ("SET_OPERATORS", "NULL_OPERATORS", "DISTINCT_OPERATORS"):
-        found.update(getattr(executor, name, ()))
+    found: set[str] = set()
+    for module in ("conditions", "executor"):  # the executor held them at first
+        try:
+            holder = importlib.import_module(f"bidbms.{module}")
+        except ImportError:
+            continue
+        for name in ("OPERATORS", "SET_OPERATORS", "NULL_OPERATORS"):
+            found.update(getattr(holder, name, ()))
+        found.update(getattr(holder, "DISTINCT_OPERATORS", ()))
     return found
+
+
+def _arguments(item: Filter) -> tuple[Any, ...]:
+    """What where() or having() takes for this filter."""
+    if isinstance(item, Group):
+        members = (_arguments(each) for each in item.filters)
+        group = getattr(bidbms, item.kind)
+        return (group(*(m[0] if len(m) == 1 else m for m in members)),)
+    column, op, value = item
+    return (column, op, list(value) if op in SET_OPERATORS else value)
 
 
 class Bidbms(Engine):
@@ -103,6 +114,8 @@ class Bidbms(Engine):
             have.add("order_by.nulls")
         if "foreign_keys" in inspect.signature(bidbms.BIDBMS.create_table).parameters:
             have.add("foreign_key")
+        if hasattr(bidbms, "any_of"):
+            have.add("where.any_of")
         have.update(f"type.{name}" for name in getattr(bidbms, "TYPES", ()))
         return frozenset(have)
 
@@ -131,7 +144,9 @@ class Bidbms(Engine):
     def load(self, table: Table, rows: Sequence[Sequence[Value]]) -> None:
         if rows:
             names = table.names
-            self.db.table(table.name).insert_many([dict(zip(names, r)) for r in rows])
+            self.db.table(table.name).insert_many(
+                [dict(zip(names, r, strict=True)) for r in rows]
+            )
 
     def close(self) -> None:
         if self.folder is not None:
@@ -152,10 +167,8 @@ class Bidbms(Engine):
 
     def _where(self, table: str, filters: Sequence[Filter]) -> Any:
         query = self.db.table(table)
-        for column, op, value in filters:
-            query = query.where(
-                column, op, list(value) if op in SET_OPERATORS else value
-            )
+        for item in filters:
+            query = query.where(*_arguments(item))
         return query
 
     def _read(self, step: Read) -> Any:
@@ -167,10 +180,8 @@ class Bidbms(Engine):
                 "full": query.full_join,
             }[join.kind]
             query = add(join.table, on=join.on)
-        for column, op, value in step.where:
-            query = query.where(
-                column, op, list(value) if op in SET_OPERATORS else value
-            )
+        for item in step.where:
+            query = query.where(*_arguments(item))
         if step.group_by:
             query = query.group_by(*step.group_by)
         if step.aggregates:
@@ -180,10 +191,8 @@ class Bidbms(Engine):
                     for a in step.aggregates
                 }
             )
-        for column, op, value in step.having:
-            query = query.having(
-                column, op, list(value) if op in SET_OPERATORS else value
-            )
+        for item in step.having:
+            query = query.having(*_arguments(item))
         query = query.select(*step.select)
         for column, way, nulls in step.order_by:
             if nulls == "last":

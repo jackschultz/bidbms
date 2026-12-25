@@ -1,14 +1,6 @@
-"""What the benchmark times, and how it knows each answer is right.
+"""What the benchmark times: args, run, check and undo for each operation.
 
-An operation has four parts. `args` makes what the call needs (a key, a row)
-before the clock starts, and `run`, the engine's one call, is the only part
-inside it. `check` compares the answer with what the rows say it must be, so a
-fast wrong answer fails instead of winning. `undo`, for a write, puts the table
-back the way it was, so every run starts from the same rows.
-
-Run k of an operation works on the same row for every engine
-(Answers.target), and on a different row each run.
-"""
+Only run is inside the clock."""
 
 from collections.abc import Callable
 from dataclasses import dataclass

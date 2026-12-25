@@ -1,0 +1,73 @@
+{
+ "tables": [
+  {"name": "authors", "primary_key": ["id"], "columns": [
+    {"name": "id", "type": "int"}, {"name": "name", "type": "text"}]},
+  {"name": "books", "primary_key": ["id"], "columns": [
+    {"name": "id", "type": "int"}, {"name": "title", "type": "text"},
+    {"name": "author_id", "type": "int"}, {"name": "pages", "type": "int"}]},
+  {"name": "copies", "primary_key": ["id"], "columns": [
+    {"name": "id", "type": "int"}, {"name": "hardcover", "type": "bool"},
+    {"name": "acquired_on", "type": "date"}]},
+  {"name": "loans", "primary_key": ["id"], "columns": [
+    {"name": "id", "type": "int"}, {"name": "friend_id", "type": "int"},
+    {"name": "lent_at", "type": "date"},
+    {"name": "returned_at", "type": "date", "nullable": true}]}
+ ],
+ "rows": {
+  "authors": [[1, "Joseph Heller"], [2, "Paul Beatty"], [3, "Larry McMurtry"], [4, "Haruki Murakami"]],
+  "books": [
+    [1, "Catch-22", 1, 450], [2, "The Sellout", 2, 290],
+    [3, "Lonesome Dove", 3, 840], [4, "The Last Picture Show", 3, 280],
+    [5, "Kafka on the Shore", 4, 460], [6, "Norwegian Wood", 4, 300],
+    [7, "Sputnik Sweetheart", 4, 210]
+  ],
+  "copies": [
+    [1, true, "2022-05-01"], [2, true, "2025-05-01"],
+    [3, false, "2022-05-01"], [4, false, "2025-05-01"]
+  ],
+  "loans": [
+    [1, 1, "2026-08-01", "2026-09-01"], [2, 1, "2026-10-01", "2026-11-01"],
+    [3, 2, "2026-08-01", "2026-09-01"], [4, 2, "2026-11-01", null],
+    [5, 3, "2026-11-01", null], [6, 3, "2026-08-01", null]
+  ]
+ },
+ "cases": [
+  {"name": "or_across_a_join",
+   "about": "A search box: ell is in one book's title and in another's author.",
+   "steps": [
+    {"read": {"table": "books", "joins": [{"table": "authors", "on": ["books.author_id", "authors.id"]}],
+              "select": ["books.title"], "order_by": [["books.id"]],
+              "where": [{"any_of": [["books.title", "like", "%ell%"], ["authors.name", "like", "%ell%"]]}]}}]},
+  {"name": "or_beside_another_filter",
+   "about": "Still out, and lent before October or to friend 2. With no parentheses, returned loan 3 would match too.",
+   "steps": [
+    {"read": {"table": "loans", "select": ["id"], "order_by": [["id"]],
+              "where": [["returned_at", "is", null],
+                        {"any_of": [["lent_at", "<", "2026-10-01"], ["friend_id", "=", 2]]}]}}]},
+  {"name": "or_of_two_all_of_groups",
+   "about": "Hardcovers from before 2025, or paperbacks since.",
+   "steps": [
+    {"read": {"table": "copies", "select": ["id"], "order_by": [["id"]],
+              "where": [{"any_of": [
+                {"all_of": [["hardcover", "=", true], ["acquired_on", "<", "2025-01-01"]]},
+                {"all_of": [["hardcover", "=", false], ["acquired_on", ">=", "2025-01-01"]]}]}]}}]},
+  {"name": "or_with_a_null",
+   "about": "Loans 4, 5 and 6 have no return date, so only their friend can match them.",
+   "steps": [
+    {"read": {"table": "loans", "select": ["id"], "order_by": [["id"]],
+              "where": [{"any_of": [["returned_at", "<", "2026-10-01"], ["friend_id", "=", 2]]}]}}]},
+  {"name": "or_in_having",
+   "about": "Authors with three books, or with more than 1,000 pages.",
+   "steps": [
+    {"read": {"table": "books", "group_by": ["author_id"], "select": ["author_id"], "order_by": [["author_id"]],
+              "aggregate": {"books": ["count", "*"], "total_pages": ["sum", "pages"]},
+              "having": [{"any_of": [["books", ">=", 3], ["total_pages", ">", "1000"]]}]}}]},
+  {"name": "or_in_an_update_and_a_delete",
+   "about": "A write changes the rows a read with the same OR returns.",
+   "steps": [
+    {"update": {"table": "loans", "values": {"returned_at": "2026-12-01"},
+                "where": [{"any_of": [["id", "=", 4], ["id", "=", 5]]}]}},
+    {"delete": {"table": "loans",
+                "where": [{"any_of": [["returned_at", "is", null], ["friend_id", "=", 1]]}]}}]}
+ ]
+}

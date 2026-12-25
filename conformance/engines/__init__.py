@@ -1,9 +1,6 @@
 """An engine: one system the cases run on.
 
-An engine file turns a step into that system's own call and says which
-features it has. A step whose kind it has no handler for is answered "not
-built", so a new kind of step changes no engine that lacks it.
-"""
+A kind of step it has no handler for is answered "not built"."""
 
 from __future__ import annotations
 

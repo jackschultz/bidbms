@@ -1,17 +1,6 @@
 """The engines the benchmark measures, each behind the same few calls.
 
-Every call is what an app would write: bidbms through its Query API, SQLite
-through Python's sqlite3, PostgreSQL through psycopg. Answers come back in each
-engine's own shape (bidbms's dicts, the others' tuples) and are turned into
-tuples for checking only after the clock has stopped.
-
-Durability is matched by default: no engine calls fsync on a write, because
-bidbms never does. With --durability defaults, SQLite and PostgreSQL run as they
-ship and call fsync on every commit.
-
-Everything an operation needs is made before the clock starts: SQLite's and
-PostgreSQL's statements once per connection, and the row or key by the caller.
-"""
+README.md says how they are kept fair."""
 
 import platform
 import sqlite3
@@ -199,13 +188,10 @@ class Sqlite(Sql):
 
     def open(self, folder: Path, durability: str) -> None:
         folder.mkdir(parents=True, exist_ok=True)
-        # Autocommit: every statement is its own transaction, as every bidbms
-        # call is its own write
+        # Every statement commits on its own, as every bidbms call does.
         self.conn = sqlite3.connect(folder / "bench.db", isolation_level=None)
         if durability == "matched":
-            # No fsync, and the write-ahead log an app would turn on, so a
-            # commit appends to one file instead of making and deleting a
-            # rollback journal
+            # The write-ahead log an app would turn on, with no fsync.
             self.conn.execute("PRAGMA journal_mode = WAL")
             self.conn.execute("PRAGMA synchronous = OFF")
         types = {str: "TEXT", int: "INTEGER"}
@@ -262,9 +248,7 @@ class Postgres(Sql):
             ) from exc
         self.psycopg = psycopg
         try:
-            # prepare_threshold=0: every statement is prepared on the server from
-            # its first run, as sqlite3 caches every statement it parses, so no
-            # run is timed half before and half after psycopg starts preparing
+            # 0 prepares every statement on its first run, as sqlite3 does.
             self.conn = psycopg.connect(self.dsn, autocommit=True, prepare_threshold=0)
         except psycopg.OperationalError as exc:
             raise Unavailable(
@@ -322,8 +306,7 @@ class Postgres(Sql):
                 copy.write_row(values)
 
     def settle(self) -> None:
-        # Visibility map and planner statistics, then every dirty page to disk,
-        # so neither lands in the middle of a timed run
+        # Finish PostgreSQL's housekeeping now, outside any timed run.
         self.conn.execute(f"VACUUM ANALYZE {TABLE}")
         self.conn.execute("CHECKPOINT")
 
