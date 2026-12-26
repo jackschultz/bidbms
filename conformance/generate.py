@@ -11,7 +11,9 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from .shapes import (
+    Aggregate,
     Case,
+    Col,
     Column,
     Count,
     Delete,
@@ -114,7 +116,24 @@ def random_case(seed: int, features: frozenset[str]) -> Case:  # noqa: C901
             for c in rng.sample(names, rng.randint(1, len(names)))
         }
 
+    def a_subquery(column: str) -> Filter:
+        """A list from a column of the same type, or its largest or smallest value."""
+        other = rng.choice([c for c in names if kinds[c] == kinds[column]])
+        where = (a_filter(rng.choice(names)),) if rng.random() < 0.6 else ()
+        if kinds[column] != "bool" and rng.random() < 0.5:
+            op = rng.choice(("=", *COMPARISONS))
+            most = Aggregate("m", rng.choice(("min", "max")), other)
+            return (column, op, Read("t", ("m",), where, aggregates=(most,)))
+        op = "in" if nullable[other] else rng.choice(("in", "not in"))
+        return (column, op, Read("t", (other,), where))
+
     def a_filter(column: str) -> Filter:
+        if "where.subquery" in features and rng.random() < 0.1:
+            return a_subquery(column)
+        if "where.col" in features and rng.random() < 0.1:
+            other = rng.choice([c for c in names if kinds[c] == kinds[column]])
+            ops = ("=", *COMPARISONS, "is distinct from", "is not distinct from")
+            return (column, rng.choice(ops), Col(other))
         value = rng.choice(pools[column])
         roll = rng.random()
         if roll < 0.15 and "where.in" in features:
@@ -177,6 +196,10 @@ def random_case(seed: int, features: frozenset[str]) -> Case:  # noqa: C901
                 if limit is not None
                 else rng.choice((0, 1, 3))
             )
+        if "read.from_query" in features and rng.random() < 0.2:
+            within = Read("t", tuple(rng.sample(names, len(names))), filters())
+            named = (("d", within),)
+            return Read("d", select, where, tuple(order), limit, offset, named=named)
         return Read("t", select, where, tuple(order), limit, offset)
 
     steps: list[Step] = []

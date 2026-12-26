@@ -13,7 +13,8 @@ from decimal import Decimal
 from typing import Any, ClassVar
 
 Value = int | str | bool | float | Decimal | date | datetime | None
-Condition = tuple[str, str, Any]  # column, operator, value (a tuple for in / not in)
+# column, operator, and a value: a tuple for in and not in, a Col, or a Read
+Condition = tuple[str, str, Any]
 Order = tuple[str, str, str]  # column, "asc" or "desc", NULLs "first" or "last"
 
 PYTHON_TYPES: dict[str, type] = {
@@ -36,12 +37,21 @@ OPERATORS = {
     "not in": "where.in",
     "like": "where.like",
     "ilike": "where.like",
+    "contains": "where.contains",
+    "icontains": "where.contains",
     "is": "null",
     "is not": "null",
     "is distinct from": "where.distinct",
     "is not distinct from": "where.distinct",
 }
 SET_OPERATORS = ("in", "not in")
+
+
+@dataclass(frozen=True)
+class Col:
+    """Another column of the same row, as what a filter compares with."""
+
+    name: str
 
 
 @dataclass(frozen=True)
@@ -190,23 +200,47 @@ def _kind_of(tables: Tables, table: str) -> Callable[[str], str]:
     return lambda column: type_of(tables, table, column)
 
 
-def _filters_json(kind_of: Callable[[str], str], filters: tuple[Filter, ...]) -> list:
+def _value_json(tables: Tables, kind: str, value: Any) -> Any:
+    """What a filter compares with, as JSON: a decimal beside an int column is
+    text, and an int beside a decimal one is a number."""
+    if isinstance(value, Read):
+        return {"query": value.body(tables)}
+    if isinstance(value, Col):
+        return {"col": value.name}
+    if isinstance(value, tuple):
+        return [_value_json(tables, kind, each) for each in value]
+    if type(value) is int and kind == "decimal":
+        return value
+    return encode(value, "decimal" if isinstance(value, Decimal) else kind)
+
+
+def _value_from(tables: Tables, kind: str, raw: Any) -> Any:
+    if isinstance(raw, dict):
+        return Col(raw["col"]) if "col" in raw else Read.read(raw["query"], tables)
+    if isinstance(raw, list):
+        return tuple(_value_from(tables, kind, each) for each in raw)
+    if type(raw) is int and kind == "decimal":
+        return raw
+    return decode(raw, "decimal" if isinstance(raw, str) and kind == "int" else kind)
+
+
+def _filters_json(
+    tables: Tables, kind_of: Callable[[str], str], filters: tuple[Filter, ...]
+) -> list:
     """Filters as JSON, each value written by its column's type."""
     out: list[Any] = []
     for item in filters:
         if isinstance(item, Group):
-            out.append({item.kind: _filters_json(kind_of, item.filters)})
+            out.append({item.kind: _filters_json(tables, kind_of, item.filters)})
             continue
         column, op, value = item
-        kind = kind_of(column)
-        if op in SET_OPERATORS:
-            out.append([column, op, [encode(v, kind) for v in value]])
-        else:
-            out.append([column, op, encode(value, kind)])
+        out.append([column, op, _value_json(tables, kind_of(column), value)])
     return out
 
 
-def _filters_from(kind_of: Callable[[str], str], raw: list) -> tuple[Filter, ...]:
+def _filters_from(
+    tables: Tables, kind_of: Callable[[str], str], raw: list
+) -> tuple[Filter, ...]:
     """Filters read from JSON, each value read by its column's type."""
     out: list[Filter] = []
     for item in raw:
@@ -214,19 +248,23 @@ def _filters_from(kind_of: Callable[[str], str], raw: list) -> tuple[Filter, ...
             ((group, members),) = item.items()
             if group not in ("any_of", "all_of"):
                 raise ValueError(f"Unknown group {group!r}")
-            out.append(Group(group, _filters_from(kind_of, members)))
+            out.append(Group(group, _filters_from(tables, kind_of, members)))
             continue
         column, op, value = item
         if op not in OPERATORS:
             raise ValueError(f"Unknown operator {op!r}")
-        kind = kind_of(column)
         if op in ("is", "is not") and value is not None:
             raise ValueError(f"{op!r} takes only null")
-        if op in SET_OPERATORS:
-            out.append((column, op, tuple(decode(v, kind) for v in value)))
-        else:
-            out.append((column, op, decode(value, kind)))
+        out.append((column, op, _value_from(tables, kind_of(column), value)))
     return tuple(out)
+
+
+def _where_json(tables: Tables, table: str, filters: tuple[Filter, ...]) -> list:
+    return _filters_json(tables, _kind_of(tables, table), filters)
+
+
+def _where_from(tables: Tables, table: str, raw: Mapping[str, Any]) -> tuple:
+    return _filters_from(tables, _kind_of(tables, table), raw.get("where", []))
 
 
 def _filter_needs(filters: tuple[Filter, ...]) -> set[str]:
@@ -235,7 +273,15 @@ def _filter_needs(filters: tuple[Filter, ...]) -> set[str]:
         needs.add("where.any_of")
     for _, op, value in conditions_in(filters):
         needs.add(OPERATORS[op])
+        if isinstance(value, Read):
+            needs |= {"where.subquery"} | value.needs()
+            continue
+        if isinstance(value, Col):
+            needs.add("where.col")
+            continue
         values = value if op in SET_OPERATORS else (value,)
+        if any(isinstance(v, Decimal) for v in values):
+            needs.add("type.decimal")
         if any(v is None for v in values):
             needs.add("null")
     return needs
@@ -339,7 +385,7 @@ class Update(Step):
             "values": _values_json(tables, self.table, self.values),
         }
         if self.where:
-            out["where"] = _filters_json(_kind_of(tables, self.table), self.where)
+            out["where"] = _where_json(tables, self.table, self.where)
         return out
 
     @classmethod
@@ -348,7 +394,7 @@ class Update(Step):
         return cls(
             table,
             _values_from(tables, table, raw["values"]),
-            _filters_from(_kind_of(tables, table), raw.get("where", [])),
+            _where_from(tables, table, raw),
         )
 
 
@@ -367,13 +413,13 @@ class Delete(Step):
     def body(self, tables: Tables) -> dict[str, Any]:
         out: dict[str, Any] = {"table": self.table}
         if self.where:
-            out["where"] = _filters_json(_kind_of(tables, self.table), self.where)
+            out["where"] = _where_json(tables, self.table, self.where)
         return out
 
     @classmethod
     def read(cls, raw: Mapping[str, Any], tables: Tables) -> Delete:
         table = raw["table"]
-        return cls(table, _filters_from(_kind_of(tables, table), raw.get("where", [])))
+        return cls(table, _where_from(tables, table, raw))
 
 
 JOIN_KINDS = ("inner", "left", "full")
@@ -437,8 +483,7 @@ class Join:
 class Read(Step):
     """Rows of a table, or of tables joined, as the API's query reads them.
 
-    With a join, every column is named table.column, as the API names it.
-    """
+    In a join, columns are named table.column. A read in named is a table here."""
 
     kind: ClassVar[str] = "read"
     table: str
@@ -451,9 +496,25 @@ class Read(Step):
     group_by: tuple[str, ...] = ()
     aggregates: tuple[Aggregate, ...] = ()
     having: tuple[Filter, ...] = ()
+    named: tuple[tuple[str, Read], ...] = ()
+
+    def scope(self, tables: Tables) -> Tables:
+        """The tables it can read: the case's, and its own named reads."""
+        named = {name: read.as_table(name, tables) for name, read in self.named}
+        return {**tables, **named}
+
+    def as_table(self, name: str, tables: Tables) -> Table:
+        """The table its answer is to a read that names it. A column drops its
+        own table's name, as in SQL, and every column together is the key."""
+        names = (c.rpartition(".")[2] for c in self.columns(tables))
+        types = self.column_types(tables)
+        columns = tuple(Column(c, t) for c, t in zip(names, types, strict=True))
+        return Table(name, columns, tuple(c.name for c in columns))
 
     def needs(self) -> set[str]:
         needs = {"read"} | _filter_needs(self.where) | _filter_needs(self.having)
+        for _, read in self.named:
+            needs |= {"read.from_query"} | read.needs()
         if self.order_by:
             needs.add("order_by")
         if any(nulls != "last" for _, _, nulls in self.order_by):
@@ -477,6 +538,7 @@ class Read(Step):
 
     def post_types(self, tables: Tables) -> dict[str, str]:
         """Output column types available after group_by/aggregate."""
+        tables = self.scope(tables)
         if not (self.group_by or self.aggregates):
             if not self.joins:
                 return {c.name: c.type for c in tables[self.table].columns}
@@ -489,6 +551,7 @@ class Read(Step):
 
     def columns(self, tables: Tables) -> tuple[str, ...]:
         """The columns it answers with, a bare * spelled out."""
+        tables = self.scope(tables)
         if self.select != ("*",):
             return self.select
         if self.group_by or self.aggregates:
@@ -505,6 +568,7 @@ class Read(Step):
 
     def unique_order(self, tables: Tables) -> bool:
         """Whether its order leaves no two rows tied, so the answer is one list."""
+        tables = self.scope(tables)
         if self.group_by:
             ordered = {c for c, _, _ in self.order_by}
             return all(c in ordered for c in self.group_by)
@@ -524,19 +588,22 @@ class Read(Step):
 
     def body(self, tables: Tables) -> dict[str, Any]:
         out: dict[str, Any] = {"table": self.table}
+        if self.named:
+            out["with"] = {name: read.body(tables) for name, read in self.named}
+            tables = self.scope(tables)
         if self.joins:
             out["joins"] = [j.to_json() for j in self.joins]
         if self.select != ("*",):
             out["select"] = list(self.select)
         if self.where:
-            out["where"] = _filters_json(_kind_of(tables, self.table), self.where)
+            out["where"] = _where_json(tables, self.table, self.where)
         if self.group_by:
             out["group_by"] = list(self.group_by)
         if self.aggregates:
             out["aggregate"] = {a.alias: a.to_json() for a in self.aggregates}
         if self.having:
             post_types = self.post_types(tables)
-            out["having"] = _filters_json(post_types.__getitem__, self.having)
+            out["having"] = _filters_json(tables, post_types.__getitem__, self.having)
         if self.order_by:
             out["order_by"] = [list(o) for o in self.order_by]
         if self.limit is not None:
@@ -548,6 +615,8 @@ class Read(Step):
     @classmethod
     def read(cls, raw: Mapping[str, Any], tables: Tables) -> Read:
         table = raw["table"]
+        named = tuple((n, cls.read(r, tables)) for n, r in raw.get("with", {}).items())
+        tables = cls(table, named=named).scope(tables)
         group_by = tuple(raw.get("group_by", ()))
         aggs = tuple(
             Aggregate.from_json(alias, spec)
@@ -561,20 +630,33 @@ class Read(Step):
         step = cls(
             table,
             tuple(raw.get("select", ("*",))),
-            _filters_from(_kind_of(tables, table), raw.get("where", [])),
+            _where_from(tables, table, raw),
             order,
             raw.get("limit"),
             raw.get("offset"),
             joins,
             group_by,
             aggs,
+            named=named,
         )
         # having names the grouped columns, so its values read by their types
         post_types = step.post_types(tables)
-        having = _filters_from(post_types.__getitem__, raw.get("having", []))
+        having = _filters_from(tables, post_types.__getitem__, raw.get("having", []))
         step = replace(step, having=having)
         step.check(tables)
         return step
+
+
+def reads_in(step: Step) -> Iterator[Read]:
+    """The read a step is, if it is one, and each read inside its conditions."""
+    if isinstance(step, Read):
+        yield step
+        for _, read in step.named:
+            yield from reads_in(read)
+    filters = (*getattr(step, "where", ()), *getattr(step, "having", ()))
+    for _, _, value in conditions_in(filters):
+        if isinstance(value, Read):
+            yield from reads_in(value)
 
 
 @dataclass(frozen=True)
@@ -591,13 +673,13 @@ class Count(Step):
     def body(self, tables: Tables) -> dict[str, Any]:
         out: dict[str, Any] = {"table": self.table}
         if self.where:
-            out["where"] = _filters_json(_kind_of(tables, self.table), self.where)
+            out["where"] = _where_json(tables, self.table, self.where)
         return out
 
     @classmethod
     def read(cls, raw: Mapping[str, Any], tables: Tables) -> Count:
         table = raw["table"]
-        return cls(table, _filters_from(_kind_of(tables, table), raw.get("where", [])))
+        return cls(table, _where_from(tables, table, raw))
 
 
 @dataclass(frozen=True)
@@ -630,11 +712,11 @@ class Case:
         tables = self.by_name
         for step in self.steps:
             needs.update(step.needs())
-            if isinstance(step, Read):
+            for read in reads_in(step):
                 # an answer can hold a type no table has: SUM of int is decimal
-                needs.update(f"type.{kind}" for kind in step.column_types(tables))
-                kinds = step.post_types(tables)
-                named = (c for c, _, _ in conditions_in(step.having))
+                needs.update(f"type.{kind}" for kind in read.column_types(tables))
+                kinds = read.post_types(tables)
+                named = (c for c, _, _ in conditions_in(read.having))
                 needs.update(f"type.{kinds[c]}" for c in named)
         return frozenset(needs)
 

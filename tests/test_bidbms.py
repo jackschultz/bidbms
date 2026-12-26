@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import resource
 import tempfile
 import traceback
@@ -19,6 +20,7 @@ from bidbms import (
     IntegrityError,
     all_of,
     any_of,
+    col,
     executor,
     fn,
 )
@@ -1721,6 +1723,102 @@ class TestBIDBMS(unittest.TestCase):
             self.assertIn(message, shown)
             self.assertNotIn("Did you mean", shown)
 
+    def test_explain_shows_a_subquery_that_ran_once(self) -> None:
+        self._seed_items()
+        items = self.db.table("items")
+        most = items.aggregate(most=fn.max("qty")).select("most")
+        plan = items.where("qty", "<", most).select("sku").explain(analyze=True)
+        shown = [line.split("  [")[0] for line in plan.splitlines()]
+        self.assertEqual(
+            shown,
+            [
+                "Project (columns=sku)",
+                "-> Filter (qty < (subquery 1))",
+                "  -> Scan (table=items, columns=sku, qty)",
+                "  -> Subquery 1",
+                "    -> Project (columns=most)",
+                "      -> Aggregate (MAX(qty) AS most)",
+                "        -> Scan (table=items, columns=qty)",
+            ],
+        )
+        self.assertIn("Subquery 1  [rows=1, time=", plan)
+
+    def test_a_wrong_subquery_says_how_to_fix_it(self) -> None:
+        self._seed_items()
+        items = self.db.table("items")
+        every_qty = items.select("qty")
+        most = items.aggregate(most=fn.max("qty")).select("most")
+        elsewhere = BIDBMS(self.data_dir / "other").table("items").select("qty")
+        for query, error, message in (
+            (items.where("qty", "=", every_qty), ValueError, "or 'in' to match any"),
+            (items.where("qty", "!=", every_qty), ValueError, "or 'not in' to match"),
+            (items.where("qty", "in", items), ValueError, "selects one column"),
+            (items.where("qty", "in", items.select("*")), ValueError, "one column"),
+            (items.where("sku", "in", every_qty), TypeError, "sku is text and the"),
+            (items.where("qty", "in", elsewhere), ValueError, "read the same database"),
+            (items.where("qty", "not in", most), ValueError, "Add .having('most',"),
+        ):
+            with self.assertRaisesRegex(error, re.escape(message)):
+                query.count()
+        with self.assertRaisesRegex(ValueError, r"gave 5 rows; .* in the query$"):
+            items.where("qty", ">", every_qty).count()
+
+    def test_a_query_joined_as_a_table_runs_once(self) -> None:
+        self._seed_items()
+        items = self.db.table("items")
+        by_name = items.group_by("name").aggregate(most=fn.max("qty"))
+        joined = items.join(
+            by_name.select("name", "most").as_table("by_name"),
+            on=("items.name", "by_name.name"),
+        ).where("items.qty", "=", col("by_name.most"))
+        plan = joined.select("items.sku").explain(analyze=True)
+        node, project, aggregate, scan = plan.splitlines()[4:]
+        self.assertIn("-> Query by_name (columns=name, most)  [rows=25, loops=5", node)
+        self.assertIn("buffered=5", node)
+        for below in (project, aggregate, scan):
+            self.assertIn("[rows=5, ", below)
+            self.assertNotIn("loops", below)
+
+    def test_a_wrong_query_as_a_table_says_how_to_fix_it(self) -> None:
+        items = self.db.table("items")
+        skus = items.select("sku")
+        on = ("items.sku", "s.sku")
+        both = items.join(skus.as_table("s"), on=on).select("items.sku", "s.sku")
+        joined = items.join(items.select("sku", "qty").as_table("s"), on=on)
+        for run, message in (
+            (lambda: self.db.table(skus).count(), 'query.as_table("name")'),
+            (lambda: items.join(skus, on=on).count(), 'query.as_table("name")'),
+            (lambda: skus.as_("s"), 'write .as_table("name")'),
+            (lambda: skus.as_table("Bad Name"), "Bad table name"),
+            (
+                lambda: self.db.table(both.as_table("b")).count(),
+                "two columns named sku, from items.sku and s.sku",
+            ),
+            (
+                lambda: self.db.table(skus.as_table("s")).delete_all(),
+                "s is a query; a write needs a table",
+            ),
+            (
+                lambda: joined.where("items.qty", "<", "s.qty").count(),
+                "write col('s.qty')",
+            ),
+            (
+                lambda: joined.where(col("items.qty"), "<", 5).count(),  # type: ignore[call-overload]
+                "the column's name alone: 'items.qty'",
+            ),
+            (
+                lambda: joined.where("items.qty", "<", col("s.sku")).count(),
+                "items.qty is int and s.sku is text",
+            ),
+            (
+                lambda: joined.where("items.qty", "<", col("s.quantity")).count(),
+                "Unknown column: s.quantity (columns: s.sku, s.qty)",
+            ),
+        ):
+            with self.assertRaises((AttributeError, TypeError, ValueError)) as caught:
+                run()
+            self.assertIn(message, str(caught.exception))
+
     def test_explain_plan_analyze_and_early_stop(self) -> None:
         self._seed_items()
         items = self.db.table("items")
@@ -1785,7 +1883,7 @@ class TestBIDBMS(unittest.TestCase):
                 executor.Filter(scan, columns, (("qty", ">=", 15),)),
                 1,
             ),
-            ("sku",),
+            {"sku": columns["sku"]},
         )
         self.assertIsInstance(plan, executor.Project)
         rows = executor.execute_plan(plan)
@@ -2454,7 +2552,7 @@ class TestDataTypes(unittest.TestCase):
 
         # Invalid None shapes are refused at BOTH execution and .sql().
         fresh = BIDBMS(Path(self._tmp.name) / "lazy_sql")
-        for col, op, val in [
+        for column, op, val in [
             ("lent_at", "=", None),
             ("lent_at", "!=", None),
             ("lent_at", "<", None),
@@ -2468,11 +2566,11 @@ class TestDataTypes(unittest.TestCase):
             ("lent_at", "is", d24),
             ("lent_at", "is not", ""),
         ]:
-            with self.subTest(col=col, op=op, val=val):
+            with self.subTest(column=column, op=op, val=val):
                 with self.assertRaises(ValueError):
-                    books.where(col, op, val).select("title").all()
+                    books.where(column, op, val).select("title").all()
                 with self.assertRaises(ValueError):
-                    fresh.table("books").where(col, op, val).select("title").sql()
+                    fresh.table("books").where(column, op, val).select("title").sql()
 
         # .sql() formatting for IS NULL / IS NOT NULL and IS [NOT] DISTINCT FROM.
         self.assertEqual(
@@ -3309,7 +3407,7 @@ class TestJoins(unittest.TestCase):
              loans.join("books", on="loans.book_id")),  # type: ignore[arg-type]
             (TypeError, "on must be a pair of table.column names",
              loans.join("books", on=["loans.book_id", "books.id"])),  # type: ignore[arg-type]
-            (TypeError, "join\\(\\) table name must be str",
+            (TypeError, "A table is a name or query.as_table",
              loans.join(7, on=on)),  # type: ignore[arg-type]
             (ValueError, "on must compare a column of books with a column",
              loans.join("books", on=("loans.book_id", "loans.id"))),

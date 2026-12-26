@@ -1,5 +1,85 @@
 {
  "cases": {
+  "a_column_compared_with_a_column": {
+   "digest": "d4d3ac9828a3de88",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id"
+      ],
+      "rows": [
+       [
+        1
+       ]
+      ],
+      "types": [
+       "int"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id"
+      ],
+      "rows": [
+       [
+        1
+       ],
+       [
+        2
+       ]
+      ],
+      "types": [
+       "int"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id"
+      ],
+      "rows": [
+       [
+        1
+       ],
+       [
+        2
+       ],
+       [
+        3
+       ],
+       [
+        5
+       ]
+      ],
+      "types": [
+       "int"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id"
+      ],
+      "rows": [
+       [
+        4
+       ]
+      ],
+      "types": [
+       "int"
+      ]
+     }
+    },
+    {
+     "number": 3
+    }
+   ]
+  },
   "a_comparison_with_a_null_cell_drops_the_row": {
    "digest": "1c9b580b544d910a",
    "outcomes": [
@@ -107,6 +187,33 @@
     },
     {
      "number": 1
+    }
+   ]
+  },
+  "a_joined_query_drops_its_table_names": {
+   "digest": "541f4ac73c33c248",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "books.title",
+       "written.name"
+      ],
+      "rows": [
+       [
+        "The Last Picture Show",
+        "McMurtry"
+       ],
+       [
+        "Sputnik Sweetheart",
+        "Murakami"
+       ]
+      ],
+      "types": [
+       "text",
+       "text"
+      ]
+     }
     }
    ]
   },
@@ -249,6 +356,26 @@
       "types": [
        "int",
        "text"
+      ]
+     }
+    }
+   ]
+  },
+  "a_query_of_a_query": {
+   "digest": "92a3e2c8af770cee",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "average"
+      ],
+      "rows": [
+       [
+        "403.3333333333333333"
+       ]
+      ],
+      "types": [
+       "decimal"
       ]
      }
     }
@@ -455,6 +582,105 @@
       "types": [
        "text",
        "text"
+      ]
+     }
+    }
+   ]
+  },
+  "an_int_compares_with_a_decimal": {
+   "digest": "9e2201c589c489e2",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id"
+      ],
+      "rows": [
+       [
+        2
+       ],
+       [
+        3
+       ]
+      ],
+      "types": [
+       "int"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id"
+      ],
+      "rows": [
+       [
+        1
+       ],
+       [
+        4
+       ]
+      ],
+      "types": [
+       "int"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "author"
+      ],
+      "rows": [
+       [
+        "Murakami"
+       ]
+      ],
+      "types": [
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "an_int_joined_to_a_decimal": {
+   "digest": "0f230ca959b486da",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "books.title"
+      ],
+      "rows": [
+       [
+        "Catch-22"
+       ]
+      ],
+      "types": [
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "average_of_a_count_for_each_friend": {
+   "digest": "ed428bb4bb44373c",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "average",
+       "most"
+      ],
+      "rows": [
+       [
+        "1.6666666666666667",
+        3
+       ]
+      ],
+      "types": [
+       "decimal",
+       "int"
       ]
      }
     }
@@ -744,6 +970,190 @@
        [
         10,
         "Haruki Murakami"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "contains_skips_a_null": {
+   "digest": "7995086c1b3b54d4",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        2,
+        "Zola"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        2,
+        "Zola"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "contains_takes_text_as_typed": {
+   "digest": "de0498b142739f17",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        11,
+        "100%"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        9,
+        "back\\slash"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        8,
+        "two\nlines"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        1,
+        "Zola"
+       ],
+       [
+        2,
+        "bell hooks"
+       ],
+       [
+        3,
+        "Austen"
+       ],
+       [
+        4,
+        "\u00c9mile"
+       ],
+       [
+        5,
+        ""
+       ],
+       [
+        6,
+        "a,b"
+       ],
+       [
+        7,
+        "say \"hi\""
+       ],
+       [
+        8,
+        "two\nlines"
+       ],
+       [
+        9,
+        "back\\slash"
+       ],
+       [
+        10,
+        " leading space"
+       ],
+       [
+        11,
+        "100%"
        ]
       ],
       "types": [
@@ -1912,6 +2322,85 @@
       "types": [
        "int",
        "int"
+      ]
+     }
+    }
+   ]
+  },
+  "how_many_friends_have_borrowed": {
+   "digest": "1be2fe7a642f1919",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "n"
+      ],
+      "rows": [
+       [
+        2
+       ]
+      ],
+      "types": [
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "icontains_ignores_case": {
+   "digest": "3f6cb4f7e0360e40",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        1,
+        "Zola"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        4,
+        "\u00c9mile"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "name"
+      ],
+      "rows": [
+       [
+        11,
+        "100%"
+       ]
+      ],
+      "types": [
+       "int",
+       "text"
       ]
      }
     }
@@ -3250,6 +3739,32 @@
     }
    ]
   },
+  "latest_loans_of_each_friend": {
+   "digest": "795b04374d3f1e38",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "loans.id"
+      ],
+      "rows": [
+       [
+        2
+       ],
+       [
+        3
+       ],
+       [
+        4
+       ]
+      ],
+      "types": [
+       "int"
+      ]
+     }
+    }
+   ]
+  },
   "left_join_count_star_vs_count_column": {
    "digest": "b1b64e9c229c91ed",
    "outcomes": [
@@ -4210,6 +4725,29 @@
        "text",
        "text",
        "int"
+      ]
+     }
+    }
+   ]
+  },
+  "longer_than_the_authors_own_average": {
+   "digest": "9d4180fba47c3678",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "books.title"
+      ],
+      "rows": [
+       [
+        "Lonesome Dove"
+       ],
+       [
+        "Kafka on the Shore"
+       ]
+      ],
+      "types": [
+       "text"
       ]
      }
     }
@@ -5261,6 +5799,71 @@
     }
    ]
   },
+  "outer_joins_to_a_query": {
+   "digest": "0895831508b85303",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "friends.name",
+       "open.n"
+      ],
+      "rows": [
+       [
+        "Sara",
+        1
+       ],
+       [
+        "Mike",
+        1
+       ],
+       [
+        "Ana",
+        null
+       ]
+      ],
+      "types": [
+       "text",
+       "int"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "early.id",
+       "late.id"
+      ],
+      "rows": [
+       [
+        1,
+        null
+       ],
+       [
+        2,
+        null
+       ],
+       [
+        3,
+        3
+       ],
+       [
+        null,
+        4
+       ],
+       [
+        null,
+        5
+       ]
+      ],
+      "types": [
+       "int",
+       "int"
+      ]
+     }
+    }
+   ]
+  },
   "select_some_columns": {
    "digest": "6530e5638dd49d9b",
    "outcomes": [
@@ -5319,6 +5922,316 @@
       "types": [
        "int",
        "text",
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "subquery_as_one_value": {
+   "digest": "2fdaffa6038080fb",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "title"
+      ],
+      "rows": [
+       [
+        "Lonesome Dove"
+       ]
+      ],
+      "types": [
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "subquery_in_a_list_with_a_null": {
+   "digest": "40f332ad544cf0a4",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id"
+      ],
+      "rows": [
+       [
+        2
+       ],
+       [
+        3
+       ]
+      ],
+      "types": [
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "subquery_in_an_update_and_a_delete": {
+   "digest": "81f7f104fa379fe6",
+   "outcomes": [
+    {
+     "number": 1
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "copy_id",
+       "friend_id",
+       "lent_at",
+       "returned_at"
+      ],
+      "rows": [
+       [
+        1,
+        11,
+        1,
+        "2026-09-10",
+        "2026-09-25"
+       ],
+       [
+        2,
+        11,
+        1,
+        "2026-11-20",
+        null
+       ],
+       [
+        3,
+        12,
+        2,
+        "2026-10-01",
+        "2026-10-20"
+       ],
+       [
+        4,
+        14,
+        3,
+        "2026-11-01",
+        "2026-12-01"
+       ]
+      ],
+      "types": [
+       "int",
+       "int",
+       "int",
+       "date",
+       "date"
+      ]
+     }
+    },
+    {
+     "number": 3
+    },
+    {
+     "rows": {
+      "columns": [
+       "id",
+       "title",
+       "author",
+       "pages"
+      ],
+      "rows": [
+       [
+        2,
+        "Lonesome Dove",
+        "McMurtry",
+        840
+       ]
+      ],
+      "types": [
+       "int",
+       "text",
+       "text",
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "subquery_in_having": {
+   "digest": "237412408ee0e153",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "author"
+      ],
+      "rows": [
+       [
+        "McMurtry"
+       ],
+       [
+        "Murakami"
+       ]
+      ],
+      "types": [
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "subquery_inside_a_subquery": {
+   "digest": "e5b72a295cd40ce1",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "name"
+      ],
+      "rows": [
+       [
+        "Mike"
+       ],
+       [
+        "Ana"
+       ]
+      ],
+      "types": [
+       "text"
+      ]
+     }
+    }
+   ]
+  },
+  "subquery_not_in_a_list": {
+   "digest": "50c7346829491403",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id"
+      ],
+      "rows": [
+       [
+        12
+       ],
+       [
+        13
+       ],
+       [
+        15
+       ]
+      ],
+      "types": [
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "subquery_not_in_a_nullable_list": {
+   "digest": "60e5d699707d92d4",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id"
+      ],
+      "rows": [],
+      "types": [
+       "int"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id"
+      ],
+      "rows": [
+       [
+        1
+       ],
+       [
+        4
+       ]
+      ],
+      "types": [
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "subquery_of_the_latest_row": {
+   "digest": "8e251a513f704c31",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id"
+      ],
+      "rows": [
+       [
+        1
+       ],
+       [
+        2
+       ]
+      ],
+      "types": [
+       "int"
+      ]
+     }
+    }
+   ]
+  },
+  "subquery_with_no_rows": {
+   "digest": "7d04dd9a67891c75",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "id"
+      ],
+      "rows": [],
+      "types": [
+       "int"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id"
+      ],
+      "rows": [
+       [
+        1
+       ],
+       [
+        3
+       ]
+      ],
+      "types": [
+       "int"
+      ]
+     }
+    },
+    {
+     "rows": {
+      "columns": [
+       "id"
+      ],
+      "rows": [
+       [
+        1
+       ],
+       [
+        2
+       ],
+       [
+        3
+       ]
+      ],
+      "types": [
        "int"
       ]
      }
@@ -5689,6 +6602,29 @@
       ],
       "types": [
        "text"
+      ]
+     }
+    }
+   ]
+  },
+  "two_aggregates_compared_in_having": {
+   "digest": "a1d7d1fb074589eb",
+   "outcomes": [
+    {
+     "rows": {
+      "columns": [
+       "author_id"
+      ],
+      "rows": [
+       [
+        2
+       ],
+       [
+        3
+       ]
+      ],
+      "types": [
+       "int"
       ]
      }
     }

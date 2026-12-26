@@ -1,0 +1,100 @@
+{
+ "tables": [
+  {"name": "authors", "primary_key": ["id"], "columns": [
+    {"name": "id", "type": "int"}, {"name": "name", "type": "text"}]},
+  {"name": "books", "primary_key": ["id"], "columns": [
+    {"name": "id", "type": "int"}, {"name": "title", "type": "text"},
+    {"name": "author_id", "type": "int"}, {"name": "pages", "type": "int"}]},
+  {"name": "friends", "primary_key": ["id"], "columns": [
+    {"name": "id", "type": "int"}, {"name": "name", "type": "text"}]},
+  {"name": "loans", "primary_key": ["id"], "columns": [
+    {"name": "id", "type": "int"}, {"name": "friend_id", "type": "int"},
+    {"name": "lent_at", "type": "date"},
+    {"name": "returned_at", "type": "date", "nullable": true},
+    {"name": "due_at", "type": "date", "nullable": true}]}
+ ],
+ "rows": {
+  "authors": [[1, "Heller"], [2, "McMurtry"], [3, "Murakami"]],
+  "books": [
+    [1, "Catch-22", 1, 450], [2, "Lonesome Dove", 2, 840], [3, "The Last Picture Show", 2, 280],
+    [4, "Kafka on the Shore", 3, 460], [5, "Norwegian Wood", 3, 300], [6, "Sputnik Sweetheart", 3, 210]
+  ],
+  "friends": [[1, "Sara"], [2, "Mike"], [3, "Ana"]],
+  "loans": [
+    [1, 1, "2026-08-01", "2026-09-01", "2026-08-20"], [2, 1, "2026-10-01", "2026-10-09", "2026-10-20"],
+    [3, 2, "2026-09-05", null, "2026-09-25"], [4, 1, "2026-10-01", null, null],
+    [5, 2, "2026-07-01", "2026-07-15", null]
+  ]
+ },
+ "cases": [
+  {"name": "average_of_a_count_for_each_friend",
+   "about": "Sara has 3 loans, Mike 2 and Ana 0. An aggregate of an aggregate needs a query as the table.",
+   "steps": [
+    {"read": {"table": "per_friend", "aggregate": {"average": ["avg", "loan_count"], "most": ["max", "loan_count"]},
+              "with": {"per_friend": {"table": "friends", "joins": [{"table": "loans", "on": ["friends.id", "loans.friend_id"], "kind": "left"}],
+                "group_by": ["friends.id"], "aggregate": {"loan_count": ["count", "loans.id"]}, "select": ["loan_count"]}}}}]},
+  {"name": "how_many_friends_have_borrowed",
+   "about": "Counting a query's rows reads none of its columns. Sara and Mike have loans.",
+   "steps": [
+    {"read": {"table": "borrowers", "aggregate": {"n": ["count", "*"]},
+              "with": {"borrowers": {"table": "loans", "group_by": ["friend_id"], "select": ["friend_id"]}}}}]},
+  {"name": "longer_than_the_authors_own_average",
+   "about": "Catch-22 is Heller's only book, so it ties its average and is left out.",
+   "steps": [
+    {"read": {"table": "books", "select": ["books.title"], "order_by": [["books.id"]],
+              "with": {"per_author": {"table": "books", "group_by": ["author_id"], "aggregate": {"average": ["avg", "pages"]}, "select": ["author_id", "average"]}},
+              "joins": [{"table": "per_author", "on": ["books.author_id", "per_author.author_id"]}],
+              "where": [["books.pages", ">", {"col": "per_author.average"}]]}}]},
+  {"name": "an_int_joined_to_a_decimal",
+   "about": "Catch-22's 450 pages are exactly Heller's average, a decimal.",
+   "steps": [
+    {"read": {"table": "books", "select": ["books.title"], "order_by": [["books.id"], ["averages.average"]],
+              "with": {"averages": {"table": "books", "group_by": ["author_id"], "aggregate": {"average": ["avg", "pages"]}, "select": ["average"]}},
+              "joins": [{"table": "averages", "on": ["books.pages", "averages.average"]}]}}]},
+  {"name": "latest_loans_of_each_friend",
+   "about": "Sara borrowed twice on her latest day, so both come back.",
+   "steps": [
+    {"read": {"table": "loans", "select": ["loans.id"], "order_by": [["loans.id"]],
+              "with": {"latest": {"table": "loans", "group_by": ["friend_id"], "aggregate": {"lent_at": ["max", "lent_at"]}, "select": ["friend_id", "lent_at"]}},
+              "joins": [{"table": "latest", "on": ["latest.friend_id", "loans.friend_id"]}],
+              "where": [["loans.lent_at", "=", {"col": "latest.lent_at"}]]}}]},
+  {"name": "a_column_compared_with_a_column",
+   "about": "Loan 1 came back late. A NULL on either side matches nothing, except in is distinct from.",
+   "steps": [
+    {"read": {"table": "loans", "select": ["id"], "order_by": [["id"]], "where": [["returned_at", ">", {"col": "due_at"}]]}},
+    {"read": {"table": "loans", "select": ["id"], "order_by": [["id"]], "where": [["returned_at", "!=", {"col": "due_at"}]]}},
+    {"read": {"table": "loans", "select": ["id"], "order_by": [["id"]], "where": [["returned_at", "is distinct from", {"col": "due_at"}]]}},
+    {"read": {"table": "loans", "select": ["id"], "order_by": [["id"]], "where": [["returned_at", "is not distinct from", {"col": "due_at"}]]}},
+    {"count": {"table": "loans", "where": [{"any_of": [["due_at", "is", null], ["returned_at", "<=", {"col": "due_at"}]]}]}}]},
+  {"name": "two_aggregates_compared_in_having",
+   "about": "Authors whose longest book is not also their shortest: Heller has one.",
+   "steps": [
+    {"read": {"table": "books", "group_by": ["author_id"], "select": ["author_id"], "order_by": [["author_id"]],
+              "aggregate": {"longest": ["max", "pages"], "shortest": ["min", "pages"]},
+              "having": [["longest", ">", {"col": "shortest"}]]}}]},
+  {"name": "a_joined_query_drops_its_table_names",
+   "about": "authors.id is written.id outside. Values sit in the query, the join and the where, in that order.",
+   "steps": [
+    {"read": {"table": "books", "select": ["books.title", "written.name"], "order_by": [["books.id"]],
+              "with": {"written": {"table": "authors", "joins": [{"table": "books", "on": ["authors.id", "books.author_id"]}],
+                "where": [["books.pages", ">", 400]], "group_by": ["authors.id", "authors.name"], "aggregate": {"n": ["count", "*"]}, "having": [["n", "<", 9]],
+                "select": ["authors.id", "authors.name", "n"]}},
+              "joins": [{"table": "written", "on": ["books.author_id", "written.id"]}],
+              "where": [["books.pages", "<", 300], ["written.n", "=", 1]]}}]},
+  {"name": "outer_joins_to_a_query",
+   "about": "Ana has no open loan, so a left join gives her a NULL. The query is one side of a full join too.",
+   "steps": [
+    {"read": {"table": "friends", "select": ["friends.name", "open.n"], "order_by": [["friends.id"], ["open.friend_id"]],
+              "with": {"open": {"table": "loans", "where": [["returned_at", "is", null]], "group_by": ["friend_id"], "aggregate": {"n": ["count", "*"]}, "select": ["friend_id", "n"]}},
+              "joins": [{"table": "open", "on": ["friends.id", "open.friend_id"], "kind": "left"}]}},
+    {"read": {"table": "early", "select": ["early.id", "late.id"], "order_by": [["early.id"], ["late.id"]],
+              "with": {"early": {"table": "loans", "where": [["id", "<", 4]], "select": ["id"]}, "late": {"table": "loans", "where": [["id", ">", 2]], "select": ["id"]}},
+              "joins": [{"table": "late", "on": ["early.id", "late.id"], "kind": "full"}]}}]},
+  {"name": "a_query_of_a_query",
+   "about": "The average length of the longest three books. The inner limit decides which rows the outer query sees.",
+   "steps": [
+    {"read": {"table": "longest", "select": ["average"], "aggregate": {"average": ["avg", "pages"]},
+              "with": {"longest": {"table": "known", "select": ["pages"], "order_by": [["pages", "desc"], ["id"]], "limit": 3,
+                "with": {"known": {"table": "books", "select": ["id", "pages"], "where": [["title", "!=", "Lonesome Dove"]]}}}}}}]}
+ ]
+}

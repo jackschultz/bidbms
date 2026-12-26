@@ -18,6 +18,14 @@ Every engine, against `postgresql`. The reference cannot do what the API allows.
 - **The reference:** Runs it. The comparison is never true, so no row matches.
 - **Why:** A query that can never match is a mistake nearly every time. bidbms says so when the query is written.
 
+## `not-in-nullable-subquery`
+
+`bidbms`, against any reference. bidbms does it another way on purpose.
+
+- **The engine:** Refuses not in with a query whose column can hold NULL, and says to filter the NULLs out of that query.
+- **The reference:** Runs it. One NULL in the query's answer, and no row matches.
+- **Why:** The rows go missing with no error, on the day the first NULL is stored. Filtering NULLs out is what the person meant.
+
 ## `offset-with-no-limit`
 
 `bidbms sql()`, against `sqlite`. The reference cannot do what the API allows.

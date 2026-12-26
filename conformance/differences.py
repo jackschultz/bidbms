@@ -56,7 +56,8 @@ def _texts_written(step: Step) -> list[object]:
 def _filter_values(step: Step) -> list[tuple[str, object]]:
     out: list[tuple[str, object]] = []
     for _, op, value in conditions_in(getattr(step, "where", ())):
-        out += [(op, v) for v in (value if op in SET_OPERATORS else (value,))]
+        if not isinstance(value, Read):
+            out += [(op, v) for v in (value if op in SET_OPERATORS else (value,))]
     return out
 
 
@@ -76,6 +77,17 @@ def _equals_null(step: Step, got: Outcome, want: Outcome) -> bool:
         for op, v in _filter_values(step)
     )
     return compared and isinstance(got, Refused) and _answered(want)
+
+
+def _not_in_nullable(step: Step, got: Outcome, want: Outcome) -> bool:
+    def keeps_nulls(inner: Read) -> bool:
+        return not any(op == "is not" for _, op, _ in conditions_in(inner.where))
+
+    asked = any(
+        op == "not in" and isinstance(value, Read) and keeps_nulls(value)
+        for _, op, value in conditions_in(getattr(step, "where", ()))
+    )
+    return asked and got == Refused("null_in_not_in") and _answered(want)
 
 
 def _offset_alone(step: Step, got: Outcome, want: Outcome) -> bool:
@@ -152,6 +164,22 @@ DIFFERENCES: tuple[Difference, ...] = (
             "bidbms says so when the query is written."
         ),
         covers=_equals_null,
+    ),
+    Difference(
+        id="not-in-nullable-subquery",
+        kind="pick",
+        engine="bidbms",
+        reference="*",
+        engine_does=(
+            "Refuses not in with a query whose column can hold NULL, and says "
+            "to filter the NULLs out of that query."
+        ),
+        reference_does="Runs it. One NULL in the query's answer, and no row matches.",
+        why=(
+            "The rows go missing with no error, on the day the first NULL is "
+            "stored. Filtering NULLs out is what the person meant."
+        ),
+        covers=_not_in_nullable,
     ),
     Difference(
         id="offset-with-no-limit",

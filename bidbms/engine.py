@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import keyword
 import os
 import re
@@ -17,10 +18,12 @@ from .conditions import (
     AllOf,
     AnyOf,
     Condition,
+    QueryValue,
     check_conditions,
+    check_shapes,
+    comparable,
     condition_columns,
     format_conditions,
-    matcher,
     one_condition,
 )
 from .executor import (
@@ -29,12 +32,19 @@ from .executor import (
     Join,
     OrderTerm,
     PlanNode,
+    Project,
+    QuerySource,
+    Source,
+    Subquery,
+    TableSource,
     build_count_plan,
     build_plan,
     execute_plan,
     format_plan,
     grouped_columns,
     joined_columns,
+    row_test,
+    subqueries_in,
     wrap_analyze,
 )
 from .types import (
@@ -429,13 +439,28 @@ class Sequence:
 
 
 @dataclass(frozen=True)
-class Query:
+class QueryTable:
+    """A query with a name, which can stand where a table goes."""
+
+    query: Query
+    name: str
+
+
+def _require_table(table: object) -> None:
+    if isinstance(table, Query):
+        raise TypeError('To use a query as a table, name it: query.as_table("name")')
+    if not isinstance(table, (str, QueryTable)):
+        raise TypeError(f"A table is a name or query.as_table(...), not {table!r}")
+
+
+@dataclass(frozen=True)
+class Query(QueryValue):
     """An immutable query that starts from one table and can join more."""
 
     _db: BIDBMS = field(repr=False)
-    _table: str
+    _table: str | QueryTable
     # kind ("inner", "left", or "full"), the table, and the two columns to compare
-    _joins: tuple[tuple[str, Any, Any], ...] = ()
+    _joins: tuple[tuple[str, str | QueryTable, Any], ...] = ()
     _filters: tuple[Condition, ...] = ()
     _select: tuple[str, ...] | None = None
     _order_by: tuple[tuple[str, str, str], ...] = ()
@@ -452,24 +477,39 @@ class Query:
             if name.startswith("or_") or name.endswith("_any"):
                 message = f"Query has no {name}(); for OR, write .where(any_of(...))"
                 raise AttributeError(message, name=name, obj=None)
+            if name in ("as_", "alias", "named", "subquery"):
+                message = (
+                    f"Query has no {name}(); to use a query as a table, "
+                    f'write .as_table("name")'
+                )
+                raise AttributeError(message, name=name, obj=None)
             raise AttributeError(f"Query has no {name}()", name=name, obj=self)
 
-    def _table_path(self) -> Path:
-        return self._db.data_dir / f"{self._table}.csv"
+    def as_table(self, name: str) -> QueryTable:
+        """Name this query, to stand where a table goes: in db.table() or a join."""
+        _validate_name("table", name)
+        return QueryTable(self, name)
 
-    def join(self, table: str, *, on: tuple[str, str]) -> Query:
+    @property
+    def _table_name(self) -> str:
+        return self._table if isinstance(self._table, str) else self._table.name
+
+    def _table_path(self) -> Path:
+        return self._db.data_dir / f"{self._table_name}.csv"
+
+    def join(self, table: str | QueryTable, *, on: tuple[str, str]) -> Query:
         """Add a table with an inner join: a row for each pair of rows whose
         two columns are equal, e.g. .join("books", on=("loans.book_id",
         "books.id")). From here every column is named table.column."""
         return replace(self, _joins=self._joins + (("inner", table, on),))
 
-    def left_join(self, table: str, *, on: tuple[str, str]) -> Query:
+    def left_join(self, table: str | QueryTable, *, on: tuple[str, str]) -> Query:
         """Add a table with a left join: an inner join that also keeps each
         row so far that matched nothing, with NULL in the new table's
         columns."""
         return replace(self, _joins=self._joins + (("left", table, on),))
 
-    def full_join(self, table: str, *, on: tuple[str, str]) -> Query:
+    def full_join(self, table: str | QueryTable, *, on: tuple[str, str]) -> Query:
         """Add a table with a full outer join: keeps matched pairs, unmatched
         rows from the left (with NULL on the right), and unmatched rows from
         the right (with NULL on the left)."""
@@ -594,10 +634,19 @@ class Query:
             "left": "LEFT JOIN",
             "full": "FULL OUTER JOIN",
         }
-        source = self._table
+        params: list[Any] = []
+
+        def named(table: str | QueryTable) -> str:
+            if isinstance(table, str):
+                return table
+            text, inner_params = table.query.sql()
+            params.extend(inner_params)
+            return f"({text}) AS {table.name}"
+
+        _require_table(self._table)
+        source = named(self._table)
         for kind, table, (left, right) in self._validate_joins_shape():
-            word = join_words[kind]
-            source += f" {word} {table} ON {left} = {right}"
+            source += f" {join_words[kind]} {named(table)} ON {left} = {right}"
         agg_exprs = {name: agg.sql() for name, agg in self._aggregates}
         if count:
             self._require_no_read_clauses("sql(count=True)", joins=True)
@@ -619,19 +668,22 @@ class Query:
             offset_val = self._validate_bound("offset", self._offset)
             parts = [f"SELECT {cols} FROM {source}"]
 
-        params: list[Any] = []
-
         def mark(value: Any) -> str:
+            if isinstance(value, Query):
+                value._require_one_column()
+                text, inner_params = value.sql()
+                params.extend(inner_params)
+                return f"({text})"
             params.append(value)
             return "?"
 
         if self._filters:
-            filters = check_conditions(self._filters, None)
+            filters = check_shapes(self._filters)
             parts.append("WHERE " + format_conditions(filters, mark))
         if self._group_by:
             parts.append("GROUP BY " + ", ".join(self._group_by))
         if self._having:
-            having = check_conditions(self._having, None)
+            having = check_shapes(self._having)
             parts.append("HAVING " + format_conditions(having, mark, agg_exprs))
         if order_terms:
             terms = ", ".join(
@@ -645,11 +697,12 @@ class Query:
             parts.append(f"OFFSET {offset_val}")
         return " ".join(parts), params
 
-    def _validate_joins_shape(self) -> tuple[tuple[str, str, tuple[str, str]], ...]:
+    def _validate_joins_shape(
+        self,
+    ) -> tuple[tuple[str, str | QueryTable, tuple[str, str]], ...]:
         """Check each join's shape, which needs no disk read."""
         for _kind, table, on in self._joins:
-            if not isinstance(table, str):
-                raise TypeError("join() table name must be str")
+            _require_table(table)
             if not (
                 isinstance(on, tuple)
                 and len(on) == 2
@@ -661,52 +714,60 @@ class Query:
                 )
         return self._joins
 
-    def _resolve_joins(self, schemas: dict[str, _TableSchema]) -> tuple[Join, ...]:
-        """Check each join against the tables that exist, in the order given.
+    def _resolve_sources(self) -> tuple[Source, tuple[Join, ...]]:
+        """Check the tables and queries this one reads from, in the order given.
 
-        A table is in a query once, so there are no self-joins."""
-        in_query = [self._table]
+        A name is in a query once, so a table joins itself only as a query."""
+        schemas = self._db._load_schemas()
+        first = self._resolve_source(self._table, schemas)
+        in_query = {first.name: first}
         joins: list[Join] = []
         for kind, table, on in self._validate_joins_shape():
-            if table not in schemas:
-                raise ValueError(f"Unknown table: {table}")
-            if table in in_query:
-                raise ValueError(f"Table is already in the query: {table}")
-            first, second = (name.partition(".")[0] for name in on)
-            if first == table and second in in_query:
+            source = self._resolve_source(table, schemas)
+            if source.name in in_query:
+                raise ValueError(f"Table is already in the query: {source.name}")
+            left, right = (name.partition(".")[0] for name in on)
+            if left == source.name and right in in_query:
                 inner_col, outer_col = on
-            elif second == table and first in in_query:
+            elif right == source.name and left in in_query:
                 outer_col, inner_col = on
             else:
                 raise ValueError(
-                    f"on must compare a column of {table} with a column of "
+                    f"on must compare a column of {source.name} with a column of "
                     f"a table already in the query, each named table.column: "
                     f"{on[0]} = {on[1]}"
                 )
+            in_query[source.name] = source
             types: list[str] = []
             for name in (outer_col, inner_col):
                 owner, _, col = name.partition(".")
-                if col not in schemas[owner].columns:
-                    known = (f"{owner}.{each}" for each in schemas[owner].columns)
-                    raise unknown_column(name, known)
-                types.append(schemas[owner].columns[col].col_type.name)
-            if types[0] != types[1]:
+                columns = in_query[owner].columns
+                if col not in columns:
+                    raise unknown_column(name, (f"{owner}.{each}" for each in columns))
+                types.append(columns[col].col_type.name)
+            if not comparable(*types):
                 raise TypeError(
                     f"Join columns differ in type: {outer_col} is {types[0]} "
                     f"and {inner_col} is {types[1]}"
                 )
-            joins.append(
-                Join(
-                    kind,
-                    self._db.data_dir / f"{table}.csv",
-                    table,
-                    schemas[table].columns,
-                    outer_col,
-                    inner_col,
-                )
-            )
-            in_query.append(table)
-        return tuple(joins)
+            joins.append(Join(kind, source, outer_col, inner_col))
+        return first, tuple(joins)
+
+    def _resolve_source(
+        self, table: str | QueryTable, schemas: dict[str, _TableSchema]
+    ) -> Source:
+        _require_table(table)
+        if isinstance(table, QueryTable):
+            self._require_same_database(table.query)
+            return QuerySource(table.name, table.query._plan_read("as_table"))
+        if table not in schemas:
+            raise ValueError(f"Unknown table: {table}")
+        path = self._db.data_dir / f"{table}.csv"
+        return TableSource(table, schemas[table].columns, path)
+
+    def _require_same_database(self, inner: Query) -> None:
+        if inner._db.data_dir != self._db.data_dir:
+            raise ValueError("A query inside another must read the same database")
 
     def _require_qualified(self) -> None:
         """In a join every table column is named table.column, since two tables
@@ -743,12 +804,12 @@ class Query:
                 )
 
     def _resolve_catalog(self) -> tuple[dict[str, _TableSchema], _TableSchema]:
-        """Every table's schema, and this query's. A write needs the others
-        to check its foreign keys, and a join needs the tables it adds."""
+        """Every table's schema, and the one written to. A write needs the
+        others to check its foreign keys."""
         schemas = self._db._load_schemas()
-        if self._table not in schemas:
-            raise ValueError(f"Unknown table: {self._table}")
-        return schemas, schemas[self._table]
+        if self._table_name not in schemas:
+            raise ValueError(f"Unknown table: {self._table_name}")
+        return schemas, schemas[self._table_name]
 
     def _resolve(self) -> _TableSchema:
         return self._resolve_catalog()[1]
@@ -830,6 +891,8 @@ class Query:
         return output
 
     def _require_mutable(self) -> None:
+        if isinstance(self._table, QueryTable):
+            raise ValueError(f"{self._table.name} is a query; a write needs a table")
         if self._table in SYSTEM_TABLES:
             raise ValueError(f"Cannot modify {self._table} directly")
 
@@ -867,16 +930,50 @@ class Query:
         ]
         return normalized, keys
 
+    def _require_one_column(self) -> None:
+        if self._select is None or len(self._select) != 1 or "*" in self._select:
+            raise ValueError(
+                'A query inside a condition selects one column, as in .select("id")'
+            )
+
+    def _subquery_planner(self) -> Callable[[str, str, ColumnType, Query], Subquery]:
+        """A function that plans the queries inside this one's conditions."""
+        numbers = itertools.count(1)
+
+        def plan_query(
+            column: str, op: str, col_type: ColumnType, inner: Query
+        ) -> Subquery:
+            inner._require_one_column()
+            self._require_same_database(inner)
+            plan = inner._plan_read("select")
+            [(name, found)] = plan.columns.items()
+            if not comparable(col_type.name, found.col_type.name):
+                raise TypeError(
+                    f"{column} is {col_type.name} and the query's {name} is "
+                    f"{found.col_type.name}"
+                )
+            if op == "not in" and found.nullable:
+                grouped = name in dict(inner._aggregates)
+                clause = "having" if grouped else "where"
+                raise ValueError(
+                    f"{column} 'not in' a query whose {name} can be NULL: one NULL "
+                    f"and no row would match. Add .{clause}({name!r}, 'is not', None) "
+                    f"to that query"
+                )
+            return Subquery(plan, next(numbers), column, op)
+
+        return plan_query
+
     def _plan_read(
         self, method: str, *, limit_override: int | None = None
-    ) -> PlanNode:
-        schemas, schema = self._resolve_catalog()
-        joins = self._resolve_joins(schemas)
+    ) -> Project:
+        source, joins = self._resolve_sources()
         self._require_qualified()
-        columns = joined_columns(self._table, schema.columns, joins)
-        filters = check_conditions(self._filters, columns)
+        columns = joined_columns(source, joins)
+        plan_query = self._subquery_planner()
+        filters = check_conditions(self._filters, columns, plan_query)
         output = self._output_columns(columns)
-        having = check_conditions(self._having, output)
+        having = check_conditions(self._having, output, plan_query)
         selected = self._resolve_select(output, method)
         order_terms = self._validate_order_by(output)
         limit_val = self._validate_bound("limit", self._limit)
@@ -888,9 +985,7 @@ class Query:
                 else min(limit_val, limit_override)
             )
         return build_plan(
-            path=self._table_path(),
-            table=self._table,
-            columns=schema.columns,
+            source=source,
             selected=selected,
             filters=filters,
             order_by=order_terms,
@@ -904,15 +999,12 @@ class Query:
 
     def _plan_count(self, method: str) -> PlanNode:
         self._require_no_read_clauses(method, joins=True)
-        schemas, schema = self._resolve_catalog()
-        joins = self._resolve_joins(schemas)
+        source, joins = self._resolve_sources()
         self._require_qualified()
-        columns = joined_columns(self._table, schema.columns, joins)
-        filters = check_conditions(self._filters, columns)
+        columns = joined_columns(source, joins)
+        filters = check_conditions(self._filters, columns, self._subquery_planner())
         return build_count_plan(
-            path=self._table_path(),
-            table=self._table,
-            columns=schema.columns,
+            source=source,
             filters=filters,
             joins=joins,
         )
@@ -924,7 +1016,7 @@ class Query:
             raise ValueError("insert() cannot be used with .where(...)")
         schemas, schema = self._resolve_catalog()
         row = self._db._prepare_row(schema, values)
-        [row] = self._db._check_and_fill(schemas, self._table, [row])
+        [row] = self._db._check_and_fill(schemas, self._table_name, [row])
         append_csv_rows(self._table_path(), [_encode_row(schema.columns, row)])
         return row
 
@@ -945,7 +1037,7 @@ class Query:
             prepared.append(self._db._prepare_row(schema, raw))
         if not prepared:
             return 0
-        prepared = self._db._check_and_fill(schemas, self._table, prepared)
+        prepared = self._db._check_and_fill(schemas, self._table_name, prepared)
         append_csv_rows(
             self._table_path(),
             (_encode_row(schema.columns, row) for row in prepared),
@@ -1012,12 +1104,14 @@ class Query:
         if not values:
             raise ValueError("update() requires at least one column value")
         schemas, schema = self._resolve_catalog()
-        filters = check_conditions(self._filters, schema.columns)
+        filters = check_conditions(
+            self._filters, schema.columns, self._subquery_planner()
+        )
         normalized, keys = self._validate_update_values(schema, values)
         return self._db._update_or_delete(
             schemas,
-            self._table,
-            matcher(filters, schema.columns),
+            self._table_name,
+            row_test(filters, schema.columns, subqueries_in(filters)),
             normalized,
             keys,
         )
@@ -1038,7 +1132,7 @@ class Query:
         normalized, keys = self._validate_update_values(schema, values)
         return self._db._update_or_delete(
             schemas,
-            self._table,
+            self._table_name,
             lambda _row: True,
             normalized,
             keys,
@@ -1053,9 +1147,13 @@ class Query:
                 "use .delete_all() to delete every row"
             )
         schemas, schema = self._resolve_catalog()
-        filters = check_conditions(self._filters, schema.columns)
+        filters = check_conditions(
+            self._filters, schema.columns, self._subquery_planner()
+        )
         return self._db._update_or_delete(
-            schemas, self._table, matcher(filters, schema.columns)
+            schemas,
+            self._table_name,
+            row_test(filters, schema.columns, subqueries_in(filters)),
         )
 
     def delete_all(self) -> int:
@@ -1068,7 +1166,7 @@ class Query:
             )
         schemas, _schema = self._resolve_catalog()
         return self._db._update_or_delete(
-            schemas, self._table, lambda _row: True
+            schemas, self._table_name, lambda _row: True
         )
 
 
@@ -1535,5 +1633,5 @@ class BIDBMS:
             ),
         )
 
-    def table(self, table: str) -> Query:
+    def table(self, table: str | QueryTable) -> Query:
         return Query(self, table)

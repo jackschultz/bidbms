@@ -154,13 +154,11 @@ def check_printed(case: Case, engine: Engine, sql: Engine) -> Verdict | None:
             if type(mine) is not type(theirs):
                 break  # the two now hold different rows
             continue
-        if not isinstance(step, Read | Count):
+        if not isinstance(step, Read | Count) or isinstance(mine, Refused):
             continue
         try:
             text, params = engine.printed(step)
         except Exception as exc:
-            if isinstance(mine, Refused):
-                continue  # it refuses to print what it refuses to run
             detail = f"step {n} could not be printed: {type(exc).__name__}: {exc}"
             return Verdict(case.name, case.area, name, "fail", detail)
         if isinstance(step, Read):

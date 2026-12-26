@@ -1,0 +1,98 @@
+{
+ "tables": [
+  {"name": "books", "primary_key": ["id"], "columns": [
+    {"name": "id", "type": "int"}, {"name": "title", "type": "text"},
+    {"name": "author", "type": "text"}, {"name": "pages", "type": "int"}]},
+  {"name": "copies", "primary_key": ["id"], "columns": [
+    {"name": "id", "type": "int"}, {"name": "book_id", "type": "int"}]},
+  {"name": "friends", "primary_key": ["id"], "columns": [
+    {"name": "id", "type": "int"}, {"name": "name", "type": "text"},
+    {"name": "favorite_book_id", "type": "int", "nullable": true}]},
+  {"name": "loans", "primary_key": ["id"], "columns": [
+    {"name": "id", "type": "int"}, {"name": "copy_id", "type": "int"},
+    {"name": "friend_id", "type": "int"}, {"name": "lent_at", "type": "date"},
+    {"name": "returned_at", "type": "date", "nullable": true}]}
+ ],
+ "rows": {
+  "books": [
+    [1, "Catch-22", "Heller", 450], [2, "Lonesome Dove", "McMurtry", 840],
+    [3, "Kafka on the Shore", "Murakami", 460], [4, "Norwegian Wood", "Murakami", 300]
+  ],
+  "copies": [[11, 1], [12, 2], [13, 3], [14, 4], [15, 4]],
+  "friends": [[1, "Sara", 3], [2, "Mike", null], [3, "Ana", 2]],
+  "loans": [
+    [1, 11, 1, "2026-09-10", "2026-09-25"], [2, 11, 1, "2026-11-20", null],
+    [3, 12, 2, "2026-10-01", "2026-10-20"], [4, 14, 3, "2026-11-01", null]
+  ]
+ },
+ "cases": [
+  {"name": "subquery_not_in_a_list",
+   "about": "Copies on the shelf. Copy 11 has a returned loan and an open one, so it is out.",
+   "steps": [
+    {"read": {"table": "copies", "select": ["id"], "order_by": [["id"]],
+              "where": [["id", "not in", {"query": {"table": "loans", "select": ["copy_id"], "where": [["returned_at", "is", null]]}}]]}}]},
+  {"name": "subquery_as_one_value",
+   "about": "Books longer than the average, 512.5. An int column is compared with a decimal.",
+   "steps": [
+    {"read": {"table": "books", "select": ["title"], "order_by": [["id"]],
+              "where": [["pages", ">", {"query": {"table": "books", "select": ["average"], "aggregate": {"average": ["avg", "pages"]}}}]]}}]},
+  {"name": "subquery_of_the_latest_row",
+   "about": "One value from one row: every loan to the friend who borrowed last.",
+   "steps": [
+    {"read": {"table": "loans", "select": ["id"], "order_by": [["id"]],
+              "where": [["friend_id", "=", {"query": {"table": "loans", "select": ["friend_id"], "order_by": [["lent_at", "desc"], ["id"]], "limit": 1}}]]}}]},
+  {"name": "subquery_with_no_rows",
+   "about": "As one value it is NULL, which equals nothing. As a list it is empty, so not in keeps every row, one with a NULL too.",
+   "steps": [
+    {"read": {"table": "friends", "select": ["id"], "order_by": [["id"]],
+              "where": [["favorite_book_id", "!=", {"query": {"table": "books", "select": ["id"], "where": [["pages", ">", 5000]]}}]]}},
+    {"read": {"table": "friends", "select": ["id"], "order_by": [["id"]],
+              "where": [["favorite_book_id", "is distinct from", {"query": {"table": "books", "select": ["id"], "where": [["pages", ">", 5000]]}}]]}},
+    {"read": {"table": "friends", "select": ["id"], "order_by": [["id"]],
+              "where": [["favorite_book_id", "not in", {"query": {"table": "books", "select": ["id"], "where": [["pages", ">", 5000]]}}]]}}]},
+  {"name": "subquery_in_a_list_with_a_null",
+   "about": "Mike has no favorite. Books that are someone's favorite come back all the same.",
+   "steps": [
+    {"read": {"table": "books", "select": ["id"], "order_by": [["id"]],
+              "where": [["id", "in", {"query": {"table": "friends", "select": ["favorite_book_id"]}}]]}}]},
+  {"name": "subquery_not_in_a_nullable_list",
+   "about": "Books that are nobody's favorite. Mike's NULL would leave none, so bidbms asks for it to be filtered out.",
+   "shows": ["not-in-nullable-subquery"],
+   "steps": [
+    {"read": {"table": "books", "select": ["id"], "order_by": [["id"]],
+              "where": [["id", "not in", {"query": {"table": "friends", "select": ["favorite_book_id"]}}]]}},
+    {"read": {"table": "books", "select": ["id"], "order_by": [["id"]],
+              "where": [["id", "not in", {"query": {"table": "friends", "select": ["favorite_book_id"], "where": [["favorite_book_id", "is not", null]]}}]]}}]},
+  {"name": "subquery_inside_a_subquery",
+   "about": "Friends who borrowed a Murakami book, and Mike. The values sit at three depths.",
+   "steps": [
+    {"read": {"table": "friends", "select": ["name"], "order_by": [["id"]],
+              "where": [["id", "<", 9], {"any_of": [
+                ["id", "in", {"query": {"table": "loans", "select": ["friend_id"], "where": [
+                  ["copy_id", "in", {"query": {"table": "copies", "select": ["copies.id"],
+                    "joins": [{"table": "books", "on": ["copies.book_id", "books.id"]}],
+                    "where": [["books.author", "=", "Murakami"]]}}],
+                  ["lent_at", ">", "2026-01-01"]]}}],
+                ["name", "=", "Mike"]]}]}}]},
+  {"name": "subquery_in_having",
+   "about": "Authors with more pages in all than Murakami's longest book has.",
+   "steps": [
+    {"read": {"table": "books", "group_by": ["author"], "select": ["author"], "order_by": [["author"]],
+              "aggregate": {"total": ["sum", "pages"]},
+              "having": [["total", ">", {"query": {"table": "books", "select": ["longest"], "aggregate": {"longest": ["max", "pages"]}, "where": [["author", "=", "Murakami"]]}}]]}}]},
+  {"name": "subquery_in_an_update_and_a_delete",
+   "about": "The delete reads the table it changes: the average is taken once, before any book goes.",
+   "steps": [
+    {"update": {"table": "loans", "values": {"returned_at": "2026-12-01"},
+                "where": [["copy_id", "in", {"query": {"table": "copies", "select": ["id"], "where": [["book_id", "=", 4]]}}]]}},
+    {"delete": {"table": "books",
+                "where": [["pages", "<", {"query": {"table": "books", "select": ["average"], "aggregate": {"average": ["avg", "pages"]}}}]]}}]},
+  {"name": "an_int_compares_with_a_decimal",
+   "about": "Pages against 450.5, and a decimal sum of pages against a whole number.",
+   "steps": [
+    {"read": {"table": "books", "select": ["id"], "order_by": [["id"]], "where": [["pages", ">", "450.5"]]}},
+    {"read": {"table": "books", "select": ["id"], "order_by": [["id"]], "where": [["pages", "in", ["450.0", "460.5", 300]]]}},
+    {"read": {"table": "books", "group_by": ["author"], "select": ["author"], "order_by": [["author"]],
+              "aggregate": {"total": ["sum", "pages"]}, "having": [["total", "=", 760]]}}]}
+ ]
+}

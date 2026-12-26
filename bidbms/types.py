@@ -288,7 +288,7 @@ def validate_value(col: str, col_type: ColumnType, val: object) -> CellValue:
     try:
         return col_type.validate(val)
     except TypeError as exc:
-        raise TypeError(f"{col} {exc}") from exc
+        raise TypeError(f"{col} {exc}, got {val!r}") from exc
     except ValueError as exc:
         raise ValueError(f"{col}: {exc}") from exc
 

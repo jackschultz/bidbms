@@ -1,9 +1,11 @@
-from bidbms import BIDBMS, any_of, fn
+from bidbms import BIDBMS, any_of, col, fn
 
 db = BIDBMS("../data")
 authors = db.table("authors")
 books = db.table("books")
+copies = db.table("copies")
 friends = db.table("friends")
+loans = db.table("loans")
 reads = db.table("reads")
 reviews = db.table("reviews")
 
@@ -178,8 +180,8 @@ found = (
     books.join("authors", on=("books.author_id", "authors.id"))
     .where(
         any_of(
-            ("books.title", "ilike", f"%{word}%"),
-            ("authors.name", "ilike", f"%{word}%"),
+            ("books.title", "icontains", word),
+            ("authors.name", "icontains", word),
         )
     )
     .order_by("books.title")
@@ -188,6 +190,48 @@ found = (
 print(f"\nBooks with {word!r} in the title or the author's name:")
 for row in found.all():
     print(f"  - {row['books.title']}, by {row['authors.name']}")
+
+# 9. Copies on the shelf: the ones no open loan holds (a subquery as a list)
+lent_out = loans.where("returned_at", "is", None).select("copy_id")
+on_the_shelf = copies.where("id", "not in", lent_out)
+print(f"\nOn the shelf: {on_the_shelf.count()} of {copies.count()} copies")
+
+# 10. Books longer than the average one (a subquery as one value)
+average_length = books.aggregate(average=fn.avg("pages")).select("average")
+longer = books.where("pages", ">", average_length).order_by("pages", "desc")
+print("\nBooks longer than average:")
+for row in longer.select("title", "pages").all():
+    print(f"  - {row['title']}: {row['pages']} pages")
+
+# 11. Books longer than their own author's average (a query joined as a table)
+per_author = (
+    books.group_by("author_id")
+    .aggregate(average=fn.avg("pages"))
+    .select("author_id", "average")
+    .as_table("per_author")
+)
+longer_than_usual = (
+    books.join(per_author, on=("books.author_id", "per_author.author_id"))
+    .where("books.pages", ">", col("per_author.average"))
+    .order_by("books.title")
+    .select("books.title", "books.pages", "per_author.average")
+)
+print("\nBooks longer than their author's average:")
+for row in longer_than_usual.all():
+    print(
+        f"  - {row['books.title']}: {row['books.pages']} pages "
+        f"(average {row['per_author.average']:.1f})"
+    )
+
+# 12. Loans per friend on average, counting friends with none (an average of counts)
+average_loans = (
+    db.table(loans_by_friend.select("total_loans").as_table("per_friend"))
+    .aggregate(average=fn.avg("total_loans"))
+    .select("average")
+    .first()
+)
+assert average_loans is not None
+print(f"\nLoans per friend: {average_loans['average']:.2f} on average")
 
 print("\nQuery plan (EXPLAIN ANALYZE):")
 print(finished_reads_by_author.explain(analyze=True))

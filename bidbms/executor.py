@@ -4,13 +4,21 @@ from __future__ import annotations
 
 import operator
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import IO
 
 from .aggregates import Accumulator, Aggregate, CountRows, NamedAggregates
-from .conditions import Condition, condition_columns, format_conditions, matcher
+from .conditions import (
+    SET_OPERATORS,
+    Condition,
+    condition_columns,
+    each_condition,
+    format_conditions,
+    map_conditions,
+    matcher,
+)
 from .types import (
     CellValue,
     ColumnDef,
@@ -25,29 +33,71 @@ DIRECTIONS = frozenset({"asc", "desc"})
 NULLS_ORDERS = frozenset({"first", "last"})
 
 
+class Source:
+    """What a query reads from: a table's file, or the rows of another query."""
+
+    name: str
+    columns: dict[str, ColumnDef]
+
+    def read(self, needed: tuple[str, ...], *, qualified: bool) -> SourceNode:
+        """The node that reads these columns, named table.column when qualified."""
+        raise NotImplementedError
+
+
+@dataclass(frozen=True)
+class TableSource(Source):
+    name: str
+    columns: dict[str, ColumnDef]
+    path: Path
+
+    def read(self, needed: tuple[str, ...], *, qualified: bool) -> SourceNode:
+        return Scan(self.path, self.name, self.columns, needed, qualified=qualified)
+
+
+class QuerySource(Source):
+    """A named query. Its columns drop their table, as SQL's do: a selected
+    authors.id is id here, and name.id in a join."""
+
+    def __init__(self, name: str, plan: Project) -> None:
+        self.name = name
+        self.plan = plan
+        self.columns = {}
+        self.selected: dict[str, str] = {}
+        for full, col_def in plan.columns.items():
+            short = full.rpartition(".")[2]
+            if short in self.columns:
+                raise ValueError(
+                    f"{name} would have two columns named {short}, from "
+                    f"{self.selected[short]} and {full}; select only one of them"
+                )
+            self.columns[short] = col_def
+            self.selected[short] = full
+
+    def read(self, needed: tuple[str, ...], *, qualified: bool) -> SourceNode:
+        prefix = f"{self.name}." if qualified else ""
+        cells = {prefix + col: self.selected[col] for col in needed}
+        return QueryRows(self.plan, self.name, cells)
+
+
 @dataclass(frozen=True)
 class Join:
-    """One more table in a query, matched where two columns are equal.
+    """One more source in a query, matched where two columns are equal.
 
-    outer_col is from a table before it, and inner_col is its own."""
+    outer_col is from a source before it, and inner_col is its own."""
 
     kind: str
-    path: Path
-    table: str
-    columns: dict[str, ColumnDef]
+    source: Source
     outer_col: str
     inner_col: str
 
 
-def joined_columns(
-    table: str, columns: dict[str, ColumnDef], joins: tuple[Join, ...]
-) -> dict[str, ColumnDef]:
+def joined_columns(source: Source, joins: tuple[Join, ...]) -> dict[str, ColumnDef]:
     """The columns of the rows a query reads, named table.column in a join.
 
     A column an outer join can fill with NULL becomes nullable."""
     if not joins:
-        return columns
-    out = {f"{table}.{col}": col_def for col, col_def in columns.items()}
+        return source.columns
+    out = {f"{source.name}.{col}": col_def for col, col_def in source.columns.items()}
     for join in joins:
         if join.kind == "full":
             out = {
@@ -55,8 +105,8 @@ def joined_columns(
                 for name, col_def in out.items()
             }
         fills_nulls = join.kind in ("left", "full")
-        for col, col_def in join.columns.items():
-            out[f"{join.table}.{col}"] = (
+        for col, col_def in join.source.columns.items():
+            out[f"{join.source.name}.{col}"] = (
                 replace(col_def, nullable=True) if fills_nulls else col_def
             )
     return out
@@ -107,7 +157,14 @@ class PlanNode:
             child.close()
 
 
-class Scan(PlanNode):
+class SourceNode(PlanNode):
+    """A node that reads a source, and names the cells of its rows."""
+
+    names: tuple[str, ...]
+    reopened: bool = False  # as the inner side of a join is, once per outer row
+
+
+class Scan(SourceNode):
     """Read rows one at a time from a CSV table file (storage boundary)."""
 
     def __init__(
@@ -175,6 +232,47 @@ class Scan(PlanNode):
             self._file.close()
             self._file = None
             self._rows = None
+
+
+class QueryRows(SourceNode):
+    """The rows of a query used as a table. When it is reopened, the query runs
+    on the first open only, and each later one gives the same rows again."""
+
+    def __init__(self, child: Project, name: str, cells: dict[str, str]) -> None:
+        self.child: PlanNode = child
+        self.name = name
+        self.cells = cells  # each cell's name here, and in the query's own row
+        self.names = tuple(cells)
+        self._kept: list[Row] | None = None
+        self._rows: Iterator[Row] = iter(())
+
+    def children(self) -> tuple[PlanNode, ...]:
+        return (self.child,)
+
+    def set_children(self, children: tuple[PlanNode, ...]) -> None:
+        (self.child,) = children
+
+    def extra_stats(self) -> tuple[str, ...]:
+        return () if self._kept is None else (f"buffered={len(self._kept):,}",)
+
+    def describe(self) -> str:
+        columns = ", ".join(name.rpartition(".")[2] for name in self.names)
+        return f"Query {self.name} (columns={columns or '(none)'})"
+
+    def open(self) -> None:
+        if not self.reopened:
+            self.child.open()
+            self._rows = iter(self.child.next, None)
+            return
+        if self._kept is None:
+            self._kept = execute_plan(self.child)
+        self._rows = iter(self._kept)
+
+    def next(self) -> Row | None:
+        row = next(self._rows, None)
+        if row is None:
+            return None
+        return {name: row[selected] for name, selected in self.cells.items()}
 
 
 class NestedLoopJoin(PlanNode):
@@ -266,6 +364,86 @@ class NestedLoopJoin(PlanNode):
                 return {**outer_row, **self._no_inner_match}
 
 
+class Subquery(PlanNode):
+    """A query inside a condition. It runs once, before the rows are read."""
+
+    def __init__(self, child: Project, number: int, column: str, op: str) -> None:
+        self.child: PlanNode = child
+        self.number = number
+        self.column = column
+        self.op = op
+        (self.selected,) = child.columns
+        self.values: list[CellValue | None] = []
+
+    def children(self) -> tuple[PlanNode, ...]:
+        return (self.child,)
+
+    def set_children(self, children: tuple[PlanNode, ...]) -> None:
+        (self.child,) = children
+
+    def describe(self) -> str:
+        return f"Subquery {self.number}"
+
+    def open(self) -> None:
+        self.values = []
+        self.child.open()
+
+    def next(self) -> Row | None:
+        row = self.child.next()
+        if row is not None:
+            self.values.append(row[self.selected])
+        return row
+
+    def answer(self) -> CellValue | tuple[CellValue | None, ...] | None:
+        """What it found: a list for in and not in, and one value for the rest."""
+        if self.op in SET_OPERATORS:
+            return tuple(self.values)
+        if len(self.values) > 1:
+            instead = {
+                "=": ", or 'in' to match any of them",
+                "!=": ", or 'not in' to match none of them",
+            }.get(self.op, "")
+            raise ValueError(
+                f"{self.column} {self.op} takes one value, and the query gave "
+                f"{len(self.values)} rows; use an aggregate or .limit(1) in the "
+                f"query{instead}"
+            )
+        return self.values[0] if self.values else None
+
+
+def subqueries_in(filters: tuple[Condition, ...]) -> tuple[Subquery, ...]:
+    """Every subquery the filters compare with."""
+    values = (value for _, _, value in each_condition(filters))
+    return tuple(value for value in values if isinstance(value, Subquery))
+
+
+def row_test(
+    filters: tuple[Condition, ...],
+    columns: dict[str, ColumnDef],
+    subqueries: tuple[PlanNode, ...],
+) -> Callable[[Row], bool]:
+    """Run the filters' subqueries, and return the test of one row."""
+    for subquery in subqueries:
+        execute_plan(subquery)
+
+    def answered(column: str, op: str, value: object) -> tuple[str, str, object]:
+        return (column, op, value.answer() if isinstance(value, Subquery) else value)
+
+    return matcher(map_conditions(filters, answered), columns)
+
+
+def _without_nulls(
+    columns: dict[str, ColumnDef], filters: tuple[Condition, ...]
+) -> dict[str, ColumnDef]:
+    """The columns once filtered: one that `is not` None can't hold a NULL."""
+    alone = (each for each in filters if isinstance(each, tuple))
+    kept = {column for column, op, _ in alone if op == "is not"}
+    return {
+        name: replace(col_def, nullable=False) if name in kept else col_def
+        for name, col_def in columns.items()
+    }
+
+
 class Filter(PlanNode):
     """Pull rows from child and return only those that match every filter."""
 
@@ -276,30 +454,37 @@ class Filter(PlanNode):
         filters: tuple[Condition, ...],
     ) -> None:
         self.child = child
+        self.columns = columns
         self.filters = filters
-        self._matches = matcher(filters, columns)
+        self.subqueries: tuple[PlanNode, ...] = subqueries_in(filters)
+        self._matches: Callable[[Row], bool] | None = None
         self.removed: int = 0
 
     def children(self) -> tuple[PlanNode, ...]:
-        return (self.child,)
+        return (self.child, *self.subqueries)
 
     def set_children(self, children: tuple[PlanNode, ...]) -> None:
-        (self.child,) = children
+        self.child, *subqueries = children
+        self.subqueries = tuple(subqueries)
 
     def extra_stats(self) -> tuple[str, ...]:
         return (f"removed={self.removed:,}",)
 
     def describe(self) -> str:
-        def show(value: CellValue | None) -> str:
+        def show(value: CellValue | Subquery | None) -> str:
+            if isinstance(value, Subquery):
+                return f"(subquery {value.number})"
             return "NULL" if value is None else repr(value)
 
         return f"Filter ({format_conditions(self.filters, show)})"
 
     def open(self) -> None:
         self.removed = 0
+        self._matches = row_test(self.filters, self.columns, self.subqueries)
         self.child.open()
 
     def next(self) -> Row | None:
+        assert self._matches is not None
         while (row := self.child.next()) is not None:
             if self._matches(row):
                 return row
@@ -444,7 +629,7 @@ class Limit(PlanNode):
 class Project(PlanNode):
     """Keep only the selected columns in SELECT order."""
 
-    def __init__(self, child: PlanNode, columns: tuple[str, ...]) -> None:
+    def __init__(self, child: PlanNode, columns: dict[str, ColumnDef]) -> None:
         self.child = child
         self.columns = columns
 
@@ -596,29 +781,26 @@ def wrap_analyze(node: PlanNode) -> Analyze:
 
 
 def _build_source(
-    path: Path,
-    table: str,
-    columns: dict[str, ColumnDef],
-    joins: tuple[Join, ...],
-    referenced: set[str],
+    source: Source, joins: tuple[Join, ...], referenced: set[str]
 ) -> PlanNode:
-    """The bottom of a plan: a Scan, joined to one more Scan for each join.
+    """The bottom of a plan: one source, joined to one more for each join.
 
     Each reads only the columns the query names or its joins compare."""
     referenced = referenced | {
         col for join in joins for col in (join.outer_col, join.inner_col)
     }
 
-    def scan(path: Path, table: str, columns: dict[str, ColumnDef]) -> Scan:
-        prefix = f"{table}." if joins else ""
-        needed = tuple(col for col in columns if prefix + col in referenced)
-        return Scan(path, table, columns, needed, qualified=bool(joins))
+    def read(source: Source) -> SourceNode:
+        prefix = f"{source.name}." if joins else ""
+        needed = tuple(col for col in source.columns if prefix + col in referenced)
+        return source.read(needed, qualified=bool(joins))
 
-    base_scan = scan(path, table, columns)
-    plan: PlanNode = base_scan
-    outer_names = base_scan.names
+    base = read(source)
+    plan: PlanNode = base
+    outer_names = base.names
     for join in joins:
-        inner = scan(join.path, join.table, join.columns)
+        inner = read(join.source)
+        inner.reopened = True
         plan = NestedLoopJoin(
             plan,
             inner,
@@ -634,9 +816,7 @@ def _build_source(
 
 def build_plan(
     *,
-    path: Path,
-    table: str,
-    columns: dict[str, ColumnDef],
+    source: Source,
     selected: tuple[str, ...],
     filters: tuple[Condition, ...],
     order_by: tuple[OrderTerm, ...],
@@ -646,7 +826,7 @@ def build_plan(
     group_by: tuple[str, ...] = (),
     aggregates: NamedAggregates = (),
     having: tuple[Condition, ...] = (),
-) -> PlanNode:
+) -> Project:
     """Build the plan that reads rows, in the order SQL runs its clauses."""
     grouped = bool(group_by or aggregates)
     referenced = set(condition_columns(filters))
@@ -655,15 +835,17 @@ def build_plan(
         referenced |= {agg.column for _, agg in aggregates if agg.column != "*"}
     else:
         referenced |= set(selected) | {col for col, _, _ in order_by}
-    plan = _build_source(path, table, columns, joins, referenced)
-    row_columns = joined_columns(table, columns, joins)
+    plan = _build_source(source, joins, referenced)
+    row_columns = joined_columns(source, joins)
     if filters:
         plan = Filter(plan, row_columns, filters)
+        row_columns = _without_nulls(row_columns, filters)
     if grouped:
         plan = HashAggregate(plan, group_by, aggregates)
         row_columns = grouped_columns(row_columns, group_by, aggregates)
         if having:
             plan = Filter(plan, row_columns, having)
+            row_columns = _without_nulls(row_columns, having)
     if order_by:
         sort_cols = set(selected) | {col for col, _, _ in order_by}
         keep = tuple(col for col in row_columns if col in sort_cols)
@@ -672,7 +854,7 @@ def build_plan(
         plan = Offset(plan, offset)
     if limit is not None:
         plan = Limit(plan, limit)
-    return Project(plan, selected)
+    return Project(plan, {col: row_columns[col] for col in selected})
 
 
 COUNT_ROWS = Aggregate(CountRows, "*")
@@ -680,18 +862,16 @@ COUNT_ROWS = Aggregate(CountRows, "*")
 
 def build_count_plan(
     *,
-    path: Path,
-    table: str,
-    columns: dict[str, ColumnDef],
+    source: Source,
     filters: tuple[Condition, ...],
     joins: tuple[Join, ...] = (),
 ) -> PlanNode:
     """Build an execution plan for a COUNT(*) query: an aggregate with no
     group key, answering one row, {"count": n}."""
     referenced = set(condition_columns(filters))
-    plan = _build_source(path, table, columns, joins, referenced)
+    plan = _build_source(source, joins, referenced)
     if filters:
-        plan = Filter(plan, joined_columns(table, columns, joins), filters)
+        plan = Filter(plan, joined_columns(source, joins), filters)
     return HashAggregate(plan, (), (("count", COUNT_ROWS),))
 
 

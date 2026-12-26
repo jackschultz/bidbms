@@ -14,6 +14,7 @@ from typing import Any, ClassVar
 from ..shapes import (
     PYTHON_TYPES,
     SET_OPERATORS,
+    Col,
     Count,
     Crashed,
     Delete,
@@ -40,6 +41,9 @@ QUERY = (
     "where.in",
     "where.distinct",
     "where.any_of",
+    "where.subquery",
+    "where.col",
+    "read.from_query",
     "order_by",
     "order_by.nulls",
 )
@@ -104,6 +108,9 @@ class SqlEngine(Engine):
     def like(self, ref: str, op: str) -> str:
         raise NotImplementedError
 
+    def contains(self, ref: str, op: str) -> str:
+        raise NotImplementedError
+
     def paging(self, limit: int | None, offset: int | None) -> str:
         out = "" if limit is None else f" LIMIT {limit}"
         return out if offset is None else f"{out} OFFSET {offset}"
@@ -151,6 +158,7 @@ class SqlEngine(Engine):
 
     def _conditions(
         self,
+        tables: Tables,
         keyword: str,
         filters: Sequence[Filter],
         ref_of: Callable[[str], str],
@@ -166,6 +174,12 @@ class SqlEngine(Engine):
             column, op, value = item
             ref = ref_of(column)
             kind = kind_of(column)
+            if isinstance(value, Read):
+                inner, inner_params = self._read_sql(value, tables)
+                params.extend(inner_params)
+                return f"{ref} {op.upper()} ({inner})"
+            if isinstance(value, Col):
+                return f"{ref} {op.upper()} {ref_of(value.name)}"
             if op in SET_OPERATORS:
                 if not value:
                     return "1 = 0" if op == "in" else "1 = 1"
@@ -176,6 +190,9 @@ class SqlEngine(Engine):
             if op in ("like", "ilike"):
                 params.append(value)
                 return self.like(ref, op)
+            if op in ("contains", "icontains"):
+                params.append(value)
+                return self.contains(ref, op)
             params.append(self.to_db(value, kind))
             return f"{ref} {op.upper()} {self.mark}"
 
@@ -191,11 +208,18 @@ class SqlEngine(Engine):
         joined: bool = False,
     ) -> tuple[str, list[Any]]:
         return self._conditions(
+            tables,
             "WHERE",
             filters,
             lambda column: self._ref(table, column, joined),
             lambda column: type_of(tables, table, column),
         )
+
+    def _written_where(
+        self, tables: Tables, step: Update | Delete
+    ) -> tuple[str, list[Any]]:
+        """The WHERE that picks the rows a write changes."""
+        return self._where(tables, step.table, step.where)
 
     def _values(self, tables: Tables, table: str, values: dict) -> list[Any]:
         return [self.to_db(v, type_of(tables, table, c)) for c, v in values.items()]
@@ -214,13 +238,13 @@ class SqlEngine(Engine):
 
     def do_update(self, step: Update, tables: Tables) -> Outcome:
         sets = ", ".join(f"{q(c)} = {self.mark}" for c in step.values)
-        where, params = self._where(tables, step.table, step.where)
+        where, params = self._written_where(tables, step)
         values = self._values(tables, step.table, dict(step.values))
         sql = f"UPDATE {q(step.table)} SET {sets}{where}"
         return Number(self.execute(sql, [*values, *params])[1])
 
     def do_delete(self, step: Delete, tables: Tables) -> Outcome:
-        where, params = self._where(tables, step.table, step.where)
+        where, params = self._written_where(tables, step)
         return Number(self.execute(f"DELETE FROM {q(step.table)}{where}", params)[1])
 
     def do_count(self, step: Count, tables: Tables) -> Outcome:
@@ -238,9 +262,30 @@ class SqlEngine(Engine):
         return f"{func.upper()}({ref})"
 
     def do_read(self, step: Read, tables: Tables) -> Outcome:
+        rows, _ = self.execute(*self._read_sql(step, tables))
+        return self._rows(step.columns(tables), step.column_types(tables), rows)
+
+    def _read_sql(
+        self, step: Read, tables: Tables, *, as_table: bool = False
+    ) -> tuple[str, list[Any]]:
+        """A SELECT and its parameters. As a table, its columns drop their own
+        table's name, so that the read around it can add this one's."""
+        params: list[Any] = []
+        named = dict(step.named)
+
+        def source(name: str) -> str:
+            if name not in named:
+                return q(name)
+            inner, inner_params = self._read_sql(named[name], outside, as_table=True)
+            params.extend(inner_params)
+            return f"({inner}) AS {q(name)}"
+
+        def alias(column: str) -> str:
+            return q(column.rpartition(".")[2] if as_table else column)
+
+        outside, tables = tables, step.scope(tables)
         joined = bool(step.joins)
         columns = step.columns(tables)
-        types = step.column_types(tables)
         agg_exprs = {
             a.alias: self._agg_sql(step.table, a.func, a.column, joined)
             for a in step.aggregates
@@ -250,15 +295,17 @@ class SqlEngine(Engine):
             if c in agg_exprs:
                 select.append(f"{agg_exprs[c]} AS {q(c)}")
             elif joined:
-                select.append(f"{self._ref(step.table, c, True)} AS {q(c)}")
+                select.append(f"{self._ref(step.table, c, True)} AS {alias(c)}")
             else:
                 select.append(q(c))
-        sql = f"SELECT {', '.join(select)} FROM {q(step.table)}"
+        sql = f"SELECT {', '.join(select)} FROM {source(step.table)}"
         for join in step.joins:
             left, right = (self._ref(step.table, c, True) for c in join.on)
-            sql += f" {JOIN_WORDS[join.kind]} {q(join.table)} ON {left} = {right}"
-        where, params = self._where(tables, step.table, step.where, joined)
+            word = JOIN_WORDS[join.kind]
+            sql += f" {word} {source(join.table)} ON {left} = {right}"
+        where, where_params = self._where(tables, step.table, step.where, joined)
         sql += where
+        params += where_params
         if step.group_by:
             group_refs = ", ".join(
                 self._ref(step.table, c, joined) for c in step.group_by
@@ -266,6 +313,7 @@ class SqlEngine(Engine):
             sql += f" GROUP BY {group_refs}"
         if step.having:
             having, having_params = self._conditions(
+                tables,
                 "HAVING",
                 step.having,
                 lambda c: agg_exprs.get(c) or self._ref(step.table, c, joined),
@@ -279,9 +327,7 @@ class SqlEngine(Engine):
                 ref = q(c) if c in agg_exprs else self._ref(step.table, c, joined)
                 order_parts.append(f"{ref} {way.upper()} NULLS {nulls.upper()}")
             sql += " ORDER BY " + ", ".join(order_parts)
-        sql += self.paging(step.limit, step.offset)
-        rows, _ = self.execute(sql, params)
-        return self._rows(columns, types, rows)
+        return sql + self.paging(step.limit, step.offset), params
 
     def _rows(self, columns: tuple, types: tuple, rows: list) -> Rows:
         answer = tuple(
@@ -328,6 +374,15 @@ class Sqlite(SqlEngine):
 
     def __init__(self) -> None:
         self.db = self._connect()
+
+    def _written_where(
+        self, tables: Tables, step: Update | Delete
+    ) -> tuple[str, list[Any]]:
+        """Every row is picked before any changes. SQLite 3.40 can run a subquery
+        partway through a delete, when some of the rows it reads are gone."""
+        where, params = self._where(tables, step.table, step.where)
+        rows = f"SELECT rowid FROM {q(step.table)}{where}"
+        return f" WHERE rowid IN ({rows})", params
 
     @staticmethod
     def _connect() -> sqlite3.Connection:
@@ -458,7 +513,7 @@ class Postgres(SqlEngine):
 
     def features(self) -> frozenset[str]:
         types = {f"type.{name}" for name in self.type_names}
-        return SQL_FEATURES | types | {"where.like"}
+        return SQL_FEATURES | types | {"where.like", "where.contains"}
 
     def reset(self) -> None:
         self.db.execute("DROP SCHEMA IF EXISTS conformance CASCADE")
@@ -477,6 +532,11 @@ class Postgres(SqlEngine):
 
     def like(self, ref: str, op: str) -> str:
         return f"{ref} {op.upper()} {self.mark} ESCAPE ''"
+
+    def contains(self, ref: str, op: str) -> str:
+        if op == "icontains":
+            return f"strpos(lower({ref}), lower({self.mark}::text)) > 0"
+        return f"strpos({ref}, {self.mark}::text) > 0"
 
     def to_db(self, value: Value, type_name: str) -> Any:
         if type_name == "decimal" and value is not None:

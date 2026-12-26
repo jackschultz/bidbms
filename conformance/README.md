@@ -111,6 +111,28 @@ a filter needs any one, or every one, of its own:
                                 {"all_of": [["id", ">", 3], ["id", "<", 6]]}]}]}}
 ```
 
+The value in a filter can be another read, a subquery, which selects one column.
+It is a list for `in` and `not in`, and one value for any other operator:
+
+```json
+{"read": {"table": "books",
+          "where": [["pages", ">", {"query": {"table": "books", "select": ["average"],
+                                              "aggregate": {"average": ["avg", "pages"]}}}]]}}
+```
+
+A filter can also compare with another column of the row, as in
+`["pages_read", "<", {"col": "pages"}]`.
+
+`with` names a read that this one then uses as a table. A column that read
+selects as `authors.id` is `id` in it:
+
+```json
+{"read": {"table": "per_friend",
+          "with": {"per_friend": {"table": "loans", "group_by": ["friend_id"], "select": ["loans"],
+                                  "aggregate": {"loans": ["count", "*"]}}},
+          "aggregate": {"average": ["avg", "loans"]}}}
+```
+
 A read can group its rows. `aggregate` names each aggregate with a
 `[function, column]` pair, and `having` filters the groups by a group key
 column or an aggregate's name:

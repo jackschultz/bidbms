@@ -52,6 +52,25 @@
    "about": "ilike ignores case for letters beyond ASCII too: é% matches Émile.",
    "steps": [
     {"read": {"table": "people", "where": [["name", "ilike", "é%"]]}}]},
+  {"name": "contains_takes_text_as_typed",
+   "about": "%, _ and a backslash are only themselves, as a search box needs. Empty text is in every name.",
+   "steps": [
+    {"read": {"table": "people", "where": [["name", "contains", "%"]]}},
+    {"read": {"table": "people", "where": [["name", "contains", "_"]]}},
+    {"read": {"table": "people", "where": [["name", "contains", "k\\s"]]}},
+    {"read": {"table": "people", "where": [["name", "contains", "o\nl"]]}},
+    {"read": {"table": "people", "where": [["name", "contains", "z"]]}},
+    {"read": {"table": "people", "where": [["name", "contains", ""]]}}]},
+  {"name": "icontains_ignores_case", "steps": [
+    {"read": {"table": "people", "where": [["name", "icontains", "z"]]}},
+    {"read": {"table": "people", "where": [["name", "icontains", "éM"]]}},
+    {"read": {"table": "people", "where": [["name", "icontains", "0%"]]}}]},
+  {"name": "contains_skips_a_null",
+   "tables": [{"name": "people", "primary_key": ["id"], "columns": [{"name": "id", "type": "int"}, {"name": "name", "type": "text", "nullable": true}]}],
+   "rows": {"people": [[1, null], [2, "Zola"]]},
+   "steps": [
+    {"read": {"table": "people", "where": [["name", "contains", ""]]}},
+    {"read": {"table": "people", "where": [["name", "icontains", "zo"]]}}]},
   {"name": "ilike_second_lowercase_forms",
    "about": "S has two lowercase forms, s and the long s ſ of older print. Σ has σ and ς, the form that ends a word.",
    "shows": ["ilike-second-lowercase"],

@@ -17,6 +17,7 @@ import bidbms
 
 from ..shapes import (
     SET_OPERATORS,
+    Col,
     Count,
     Delete,
     Filter,
@@ -54,6 +55,7 @@ OPERATOR_FEATURES = {
     "=": "where",
     "in": "where.in",
     "like": "where.like",
+    "contains": "where.contains",
     "is distinct from": "where.distinct",
 }
 
@@ -69,16 +71,6 @@ def _operators() -> set[str]:
             found.update(getattr(holder, name, ()))
         found.update(getattr(holder, "DISTINCT_OPERATORS", ()))
     return found
-
-
-def _arguments(item: Filter) -> tuple[Any, ...]:
-    """What where() or having() takes for this filter."""
-    if isinstance(item, Group):
-        members = (_arguments(each) for each in item.filters)
-        group = getattr(bidbms, item.kind)
-        return (group(*(m[0] if len(m) == 1 else m for m in members)),)
-    column, op, value = item
-    return (column, op, list(value) if op in SET_OPERATORS else value)
 
 
 class Bidbms(Engine):
@@ -116,6 +108,12 @@ class Bidbms(Engine):
             have.add("foreign_key")
         if hasattr(bidbms, "any_of"):
             have.add("where.any_of")
+        if hasattr(bidbms.engine, "Subquery"):
+            have.add("where.subquery")
+        if hasattr(bidbms, "col"):
+            have.add("where.col")
+        if hasattr(query, "as_table"):
+            have.add("read.from_query")
         have.update(f"type.{name}" for name in getattr(bidbms, "TYPES", ()))
         return frozenset(have)
 
@@ -163,25 +161,41 @@ class Bidbms(Engine):
             return "null_not_allowed" if "NULL" in text else "integrity"
         if isinstance(exc, TypeError):
             return "wrong_type"
+        if "'not in' a query" in str(exc):
+            return "null_in_not_in"
         return "bad_request" if isinstance(exc, ValueError) else None
+
+    def _arguments(self, item: Filter) -> tuple[Any, ...]:
+        """What where() or having() takes for this filter."""
+        if isinstance(item, Group):
+            members = (self._arguments(each) for each in item.filters)
+            group = getattr(bidbms, item.kind)
+            return (group(*(m[0] if len(m) == 1 else m for m in members)),)
+        column, op, value = item
+        if isinstance(value, Read):
+            return (column, op, self._read(value))
+        if isinstance(value, Col):
+            return (column, op, bidbms.col(value.name))
+        return (column, op, list(value) if op in SET_OPERATORS else value)
 
     def _where(self, table: str, filters: Sequence[Filter]) -> Any:
         query = self.db.table(table)
         for item in filters:
-            query = query.where(*_arguments(item))
+            query = query.where(*self._arguments(item))
         return query
 
     def _read(self, step: Read) -> Any:
-        query = self.db.table(step.table)
+        named = {n: self._read(read).as_table(n) for n, read in step.named}
+        query = self.db.table(named.get(step.table, step.table))
         for join in step.joins:
             add = {
                 "inner": query.join,
                 "left": query.left_join,
                 "full": query.full_join,
             }[join.kind]
-            query = add(join.table, on=join.on)
+            query = add(named.get(join.table, join.table), on=join.on)
         for item in step.where:
-            query = query.where(*_arguments(item))
+            query = query.where(*self._arguments(item))
         if step.group_by:
             query = query.group_by(*step.group_by)
         if step.aggregates:
@@ -192,7 +206,7 @@ class Bidbms(Engine):
                 }
             )
         for item in step.having:
-            query = query.having(*_arguments(item))
+            query = query.having(*self._arguments(item))
         query = query.select(*step.select)
         for column, way, nulls in step.order_by:
             if nulls == "last":
